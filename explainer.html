@@ -1,0 +1,1541 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inside Text Compare</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+  /* Layout: sticky table of contents on the left, one reading column on the right; widgets run the column's full width. */
+  :root {
+    --bg: #f3f4f7;
+    --surface: #ffffff;
+    --sunken: #eceef3;
+    --ink: #161922;
+    --muted: #5e6575;
+    --line: #d9dce4;
+    --accent: #3451d1;
+    --accent-soft: #e4e9fd;
+    --rev: #c26a12;
+    --path: #18864b;
+    --del-line: #fdeceb;
+    --del-tok: #f4a6a1;
+    --ins-line: #e4f5e9;
+    --ins-tok: #92d8a8;
+    --absorb: #c9b6f2;
+    --ws: #a7abb5;
+    --nbsp: #d97706;
+    --zero: #db2777;
+    --good: #18864b;
+    --bad: #c0392b;
+    --display: "Bricolage Grotesque", "Avenir Next", system-ui, sans-serif;
+    --body: "Inter", system-ui, -apple-system, sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #101217; --surface: #191c23; --sunken: #14161c; --ink: #e5e7ee; --muted: #9aa1b0; --line: #2d323d;
+      --accent: #8fa3ff; --accent-soft: #232a4a; --rev: #f0a24d; --path: #4fd08a;
+      --del-line: #3a2221; --del-tok: #7d3530; --ins-line: #1d3324; --ins-tok: #2f6b41; --absorb: #4d3a7a;
+      --ws: #5d626d; --nbsp: #f59e0b; --zero: #f472b6; --good: #4fd08a; --bad: #ff7a6b;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #101217; --surface: #191c23; --sunken: #14161c; --ink: #e5e7ee; --muted: #9aa1b0; --line: #2d323d;
+    --accent: #8fa3ff; --accent-soft: #232a4a; --rev: #f0a24d; --path: #4fd08a;
+    --del-line: #3a2221; --del-tok: #7d3530; --ins-line: #1d3324; --ins-tok: #2f6b41; --absorb: #4d3a7a;
+    --ws: #5d626d; --nbsp: #f59e0b; --zero: #f472b6; --good: #4fd08a; --bad: #ff7a6b;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  code, kbd, pre, textarea, input, .mini, .tok, svg text, .readout, .vtable { font-variant-ligatures: none; font-feature-settings: "liga" 0, "calt" 0; }
+  body {
+    background: var(--bg); color: var(--ink);
+    font: 16px/1.6 var(--body);
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+  .shell {
+    display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 48px;
+    max-width: 1100px; margin: 0 auto; padding-block: 40px 96px;
+  }
+  @media (max-width: 960px) { .shell { grid-template-columns: minmax(0, 1fr); } nav.toc { display: none; } }
+  nav.toc { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 24px); align-self: start; font-size: 13.5px; }
+  nav.toc ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; counter-reset: toc; }
+  nav.toc a { display: block; padding: 4px 10px; border-radius: 6px; color: var(--muted); text-decoration: none; border-left: 2px solid transparent; }
+  nav.toc a:hover { color: var(--ink); }
+  nav.toc a.on { color: var(--ink); background: var(--accent-soft); border-left-color: var(--accent); }
+  nav.toc .toc-title { font: 700 12px/1 var(--body); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 0 0 12px 10px; }
+  main { min-width: 0; max-width: 780px; }
+
+  h1, h2, h3 { font-family: var(--display); text-wrap: balance; line-height: 1.15; }
+  h1 { font-size: clamp(34px, 6vw, 52px); margin: 0 0 12px; font-weight: 700; letter-spacing: -.02em; }
+  h2 { font-size: 28px; margin: 0 0 14px; font-weight: 700; letter-spacing: -.01em; }
+  h3 { font-size: 19px; margin: 28px 0 8px; font-weight: 500; }
+  p, li { max-width: 68ch; }
+  p { margin: 0 0 14px; }
+  .lede { font-size: 18px; color: var(--muted); max-width: 60ch; }
+  section { padding-top: 56px; scroll-margin-top: 16px; }
+  .eyebrow { font: 600 12px/1 var(--body); letter-spacing: .1em; text-transform: uppercase; color: var(--accent); margin-bottom: 10px; }
+  code, kbd { font-family: var(--mono); font-size: .86em; background: var(--sunken); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+  a { color: var(--accent); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* Pipeline */
+  .pipeline { list-style: none; margin: 28px 0 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; counter-reset: st; }
+  @media (max-width: 640px) { .pipeline { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .pipeline li { counter-increment: st; }
+  .pipeline a {
+    display: grid; gap: 4px; height: 100%; padding: 12px 14px; border-radius: 10px; text-decoration: none; color: var(--ink);
+    background: var(--surface); border: 1px solid var(--line);
+  }
+  .pipeline a:hover { border-color: var(--accent); }
+  .pipeline a::before { content: counter(st); font: 600 12px/1 var(--mono); color: var(--accent); }
+  .pipeline strong { font: 500 16px/1.2 var(--display); }
+  .pipeline span { font-size: 13px; color: var(--muted); line-height: 1.4; }
+  .pipeline .stage-data { font: 11.5px/1.3 var(--mono); color: var(--muted); }
+
+  /* Code excerpts */
+  details.src { margin: 16px 0; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+  details.src summary { cursor: pointer; padding: 8px 14px; font-size: 13.5px; color: var(--muted); list-style: none; display: flex; gap: 8px; align-items: center; }
+  details.src summary::-webkit-details-marker { display: none; }
+  details.src summary::before { content: "▸"; transition: transform .15s; }
+  details.src[open] summary::before { transform: rotate(90deg); }
+  details.src summary b { color: var(--ink); font-weight: 600; font-family: var(--mono); font-size: 12.5px; }
+  pre.code {
+    margin: 0; padding: 10px 0 12px; overflow-x: auto; border-top: 1px solid var(--line);
+    font: 12.5px/1.6 var(--mono); background: var(--sunken); border-radius: 0 0 10px 10px;
+  }
+  pre.code .cl { display: block; padding-right: 16px; white-space: pre; counter-increment: cl; }
+  pre.code .cl::before { content: counter(cl); display: inline-block; width: 44px; padding-right: 14px; text-align: right; color: var(--muted); opacity: .7; user-select: none; }
+  pre.code .cm { color: var(--muted); font-style: italic; }
+
+  /* Callouts */
+  .note { border-left: 3px solid var(--accent); background: var(--accent-soft); padding: 10px 14px; border-radius: 0 8px 8px 0; margin: 16px 0; font-size: 15px; }
+  .note p:last-child { margin: 0; }
+
+  /* Widgets */
+  .widget { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin: 20px 0; }
+  .widget-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 12px; }
+  .widget-head .title { font: 500 15px/1.2 var(--display); margin-right: auto; }
+  .tag { font: 600 11px/1 var(--body); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; font-size: 14px; }
+  .controls label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+  button, select, input[type="text"] {
+    font: inherit; font-size: 14px; color: var(--ink); background: var(--surface);
+    border: 1px solid var(--line); border-radius: 7px; padding: 5px 11px;
+  }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+  input[type="text"] { font-family: var(--mono); font-size: 14px; min-width: 0; width: 100%; }
+  .field { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); min-width: 0; }
+  .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+  @media (max-width: 640px) { .two { grid-template-columns: minmax(0, 1fr); } }
+  .readout { font: 13px/1.5 var(--mono); color: var(--muted); }
+  .readout b { color: var(--ink); font-weight: 600; }
+
+  /* Token chips */
+  .toks { display: flex; flex-wrap: wrap; gap: 4px; align-items: flex-end; }
+  .tok { display: inline-grid; justify-items: center; gap: 1px; }
+  .tok > span {
+    font: 13px/1 var(--mono); padding: 5px 6px; border-radius: 5px; background: var(--sunken); border: 1px solid var(--line); white-space: pre;
+  }
+  .tok.ws > span { color: var(--muted); }
+  .tok > small { font: 10px/1 var(--mono); color: var(--muted); }
+  .tok.k-word > span { border-color: var(--accent); }
+  .tok.op-del > span { background: var(--del-tok); border-color: transparent; color: var(--ink); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--ink) 50%, transparent); }
+  .tok.op-ins > span { background: var(--ins-tok); border-color: transparent; color: var(--ink); }
+  .opw-grid th { text-align: right; white-space: nowrap; }
+  .opw-grid td { min-width: 30px; }
+  .opw-grid tr.gap td, .opw-grid tr.gap th { border: 0; padding: 4px; }
+  .opw-grid td.bit { cursor: pointer; font-weight: 600; }
+  .opw-grid td.bit:hover { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .opw-grid td.bit.one.d { background: var(--del-tok); color: #161922; }
+  .opw-grid td.bit.one.n { background: var(--ins-tok); color: #161922; }
+  .opw-grid td.past { color: var(--muted); font-style: italic; }
+  .opw-grid td.cur { box-shadow: inset 0 0 0 2px var(--accent); }
+  .opw-grid td.hit { background: var(--accent-soft); }
+  .opw-grid tr.cursor td { border: 0; color: var(--accent); font-weight: 700; padding-top: 0; }
+  .opw-code { margin: 12px 0 8px; }
+  .opw-code .cl.on { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+  .opw-info { font-size: 14.5px; min-height: 3em; margin: 6px 0; }
+  .opw-grid td.void { border: 0; }
+  .opw-ops { min-height: 40px; margin-top: 6px; gap: 8px 10px; }
+  .opw-ops .tok { cursor: default; grid-template-columns: max-content; }
+  .opw-ops .tok > small { white-space: nowrap; }
+  .opw-ops .tok.last > span { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .opw-ops .tok.bad > span { outline: 2px solid var(--bad); outline-offset: 1px; }
+  .opw-warn { color: var(--bad); font-size: 14px; margin: 8px 0 0; }
+  .opw-warn:empty { display: none; }
+  .tok.op-abs > span { background: var(--absorb); border-color: transparent; color: var(--ink); }
+  .segs { display: flex; flex-wrap: wrap; gap: 6px; }
+  .seg { display: grid; gap: 4px; padding: 5px; border-radius: 7px; border: 1px dashed var(--line); }
+  .seg.chg { border-style: solid; border-color: color-mix(in srgb, var(--muted) 40%, transparent); }
+  .seg.absorbed { border: 2px solid var(--absorb); }
+  .seg > em { font: 10.5px/1 var(--mono); font-style: normal; color: var(--muted); }
+  .seg.absorbed > em { color: var(--ink); }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12.5px; color: var(--muted); }
+  .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -2px; margin-right: 5px; }
+
+  /* Mini editor: same three-layer construction as the real tool */
+  .mini { position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+  .mini .backdrop, .mini textarea {
+    margin: 0; border: 0; padding: 12px 14px 12px 44px;
+    font-family: var(--mono); font-size: 14px; line-height: 1.65; letter-spacing: 0; font-weight: 400;
+    white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; tab-size: 4;
+  }
+  .mini .backdrop { min-height: 110px; color: transparent; counter-reset: ln; border-radius: 8px; }
+  .mini .overlay { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+  .mini textarea {
+    position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2;
+    resize: none; overflow: hidden; outline: none; border-radius: 8px;
+    background: transparent; color: var(--ink); caret-color: var(--ink);
+  }
+  .mini .ln { position: relative; counter-increment: ln; }
+  .mini .ln::before {
+    content: counter(ln); position: absolute; left: -44px; width: 34px; top: 0; bottom: 0;
+    text-align: right; padding-right: 2px; color: var(--muted); font-size: 11px;
+  }
+  .mini.del .ln.chg::before { box-shadow: inset 3px 0 0 var(--del-tok); }
+  .mini.ins .ln.chg::before { box-shadow: inset 3px 0 0 var(--ins-tok); }
+  ::highlight(lab-del) { background-color: var(--del-tok); }
+  ::highlight(lab-ins) { background-color: var(--ins-tok); }
+  ::highlight(layer-ins) { background-color: var(--ins-tok); }
+  .m { position: absolute; }
+  .m.sp { background: radial-gradient(circle, var(--ws) 1.3px, transparent 1.8px) center / 100% 100% no-repeat; }
+  .m.tab { background: linear-gradient(var(--ws), var(--ws)) 2px center / calc(100% - 6px) 1px no-repeat; }
+  .m.tab::after { content: ""; position: absolute; right: 3px; top: 50%; margin-top: -3px; border: 3px solid transparent; border-left: 4px solid var(--ws); border-right: 0; }
+  .m.nl::after { content: "↵"; position: absolute; left: 1px; top: 0; font: 14px/1.65 var(--mono); color: var(--ws); }
+  .m.nl.d::after { color: var(--ink); }
+  .mini.del .m.nl.d { background: var(--del-tok); }
+  .mini.ins .m.nl.d { background: var(--ins-tok); }
+  .hide-ws .m.sp, .hide-ws .m.tab, .hide-ws .m.nl:not(.d) { display: none; }
+  .m.k-space { background: color-mix(in srgb, var(--nbsp) 22%, transparent); box-shadow: inset 0 -2px 0 var(--nbsp); }
+  .m.k-zero, .m.k-ctrl { width: 3px !important; margin-left: -1.5px; background: var(--zero); }
+  .m b {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    padding: 2px 4px; border-radius: 4px; font: 700 10px/1 var(--body); white-space: nowrap;
+    color: #fff; background: var(--zero); box-shadow: 0 0 0 2px var(--surface);
+  }
+  .m.k-space b { background: var(--nbsp); }
+  .m.dbg { outline: 1px solid color-mix(in srgb, var(--accent) 70%, transparent); outline-offset: -1px; background: color-mix(in srgb, var(--accent) 7%, transparent); }
+
+  /* Layer explode */
+  .stage { perspective: 1500px; padding-block: 4px; transition: padding .6s; }
+  .stage .mini { transform-style: preserve-3d; transition: transform .7s cubic-bezier(.3,.7,.2,1); }
+  .stage .mini > * { transition: transform .7s cubic-bezier(.3,.7,.2,1), background-color .3s, outline-color .3s; outline: 1px solid transparent; }
+  .stage.exploded { padding-block: 70px 40px; }
+  .stage.exploded .mini { transform: rotateX(54deg) rotateZ(-16deg) scale(.84); background: transparent; border-color: transparent; }
+  .stage.exploded .backdrop { background: var(--surface); outline-color: var(--line); }
+  .stage.exploded .overlay { transform: translateZ(70px); background: color-mix(in srgb, var(--accent) 7%, transparent); outline: 1px dashed var(--accent); border-radius: 8px; }
+  .stage.exploded textarea { transform: translateZ(140px); background: color-mix(in srgb, var(--surface) 30%, transparent); outline-color: var(--ink); }
+  .stage .ltag { position: absolute; left: 0; top: -26px; font: 600 11px/1 var(--body); letter-spacing: .06em; text-transform: uppercase; padding: 4px 7px; border-radius: 4px; opacity: 0; transition: opacity .3s, transform .7s cubic-bezier(.3,.7,.2,1); pointer-events: none; white-space: nowrap; }
+  .stage.exploded .ltag { opacity: 1; }
+  .stage .ltag.t-bd { background: var(--line); color: var(--ink); }
+  .stage .ltag.t-ov { background: var(--accent); color: var(--surface); transform: translateZ(70px); left: 140px; }
+  .stage .ltag.t-ta { background: var(--ink); color: var(--surface); transform: translateZ(140px); left: 260px; }
+  .stage.no-bd .backdrop { visibility: hidden; }
+  .stage.no-ov .overlay { visibility: hidden; }
+  .stage.no-ta textarea { color: transparent; }
+  @media (prefers-reduced-motion: reduce) { .stage .mini, .stage .mini > *, .stage .ltag, .stage { transition: none; } }
+
+  /* Edit graph */
+  .graph-wrap { overflow-x: auto; margin: 6px 0; }
+  .graph-wrap svg { display: block; max-width: none; }
+  svg text { font-family: var(--mono); fill: var(--ink); }
+  .vtable { border-collapse: collapse; font: 12px/1.3 var(--mono); }
+  .vtable td, .vtable th { border: 1px solid var(--line); padding: 3px 7px; text-align: center; font-variant-numeric: tabular-nums; }
+  .vtable th { color: var(--muted); font-weight: 400; }
+  .vtable .f { color: var(--accent); } .vtable .r { color: var(--rev); }
+  .vt-wrap { overflow-x: auto; }
+  input[type="range"] { accent-color: var(--accent); width: 160px; }
+
+  /* Inspector table */
+  .tbl-wrap { overflow-x: auto; }
+  table.inspect { border-collapse: collapse; width: 100%; font-size: 13px; }
+  table.inspect th, table.inspect td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  table.inspect th { font-weight: 600; color: var(--muted); font-size: 12px; }
+  table.inspect td.mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .kind { font: 600 11px/1 var(--body); padding: 3px 7px; border-radius: 10px; border: 1px solid currentColor; }
+  .kind.space { color: var(--nbsp); } .kind.zero, .kind.ctrl { color: var(--zero); } .kind.none { color: var(--muted); }
+  .insert-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+  .insert-row button { font: 12px/1.2 var(--mono); padding: 4px 8px; }
+  textarea.plain { width: 100%; min-height: 70px; font: 14px/1.6 var(--mono); color: var(--ink); background: var(--sunken); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; resize: vertical; }
+
+  .resizer { resize: horizontal; overflow: hidden; width: 100%; min-width: 220px; max-width: 100%; padding: 2px 12px 2px 2px; border: 1px dashed var(--line); border-radius: 10px; }
+  .counter-row { display: flex; flex-wrap: wrap; gap: 12px; }
+  .counter { background: var(--sunken); border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; min-width: 120px; }
+  .counter b { display: block; font: 600 26px/1.1 var(--mono); font-variant-numeric: tabular-nums; }
+  .counter span { font-size: 12px; color: var(--muted); }
+
+  /* Quiz */
+  .quiz { border: 1px solid var(--line); background: var(--surface); border-radius: 12px; padding: 16px 18px; margin: 22px 0; }
+  .quiz .qtag { font: 600 11px/1 var(--body); letter-spacing: .08em; text-transform: uppercase; color: var(--rev); margin-bottom: 8px; }
+  .quiz .qtext { font-weight: 600; margin-bottom: 10px; }
+  .quiz .qtext code { font-weight: 400; }
+  .quiz .opts { display: grid; gap: 6px; }
+  .quiz .opts button { text-align: left; padding: 8px 12px; font-size: 14.5px; line-height: 1.4; display: flex; gap: 10px; align-items: baseline; }
+  .quiz .opts button .letter { font: 600 12px/1 var(--mono); color: var(--muted); }
+  .quiz .opts button.right { border-color: var(--good); background: color-mix(in srgb, var(--good) 12%, var(--surface)); }
+  .quiz .opts button.wrong { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 10%, var(--surface)); }
+  .quiz .opts button:disabled { cursor: default; color: var(--ink); }
+  .quiz .why { margin-top: 10px; font-size: 14.5px; padding: 10px 12px; border-radius: 8px; background: var(--sunken); }
+  .quiz .why b.ok { color: var(--good); } .quiz .why b.no { color: var(--bad); }
+  .score { display: flex; align-items: center; gap: 14px; padding: 14px 18px; border-radius: 12px; background: var(--accent-soft); margin-top: 18px; flex-wrap: wrap; }
+  .score b { font: 700 28px/1 var(--display); }
+  footer { margin-top: 64px; font-size: 13px; color: var(--muted); }
+</style>
+
+<div class="shell">
+  <nav class="toc" aria-label="Contents">
+    <div class="toc-title">Contents</div>
+    <ol id="toc">
+      <li><a href="#overview">Overview</a></li>
+      <li><a href="#sandwich">The editor sandwich</a></li>
+      <li><a href="#tokens">Tokenizing</a></li>
+      <li><a href="#interning">Interning</a></li>
+      <li><a href="#myers">Myers diff</a></li>
+      <li><a href="#bisect">Bisection &amp; recursion</a></li>
+      <li><a href="#ops">The op list</a></li>
+      <li><a href="#cleanup">Semantic cleanup</a></li>
+      <li><a href="#marks">Marks &amp; counts</a></li>
+      <li><a href="#paint">Painting highlights</a></li>
+      <li><a href="#overlay">Measuring the overlay</a></li>
+      <li><a href="#invisibles">Invisible characters</a></li>
+      <li><a href="#loop">The update loop</a></li>
+      <li><a href="#exam">Final check</a></li>
+    </ol>
+  </nav>
+
+  <main>
+    <section id="overview" style="padding-top:0">
+      <div class="eyebrow">A guided tour of index.html</div>
+      <h1>Inside Text Compare</h1>
+      <p class="lede">The page is one self-contained file with about 350 lines of JavaScript. Every keystroke runs the same pipeline: split both texts into tokens, find the shortest edit between them, tidy the result, then paint it onto a layout that has to line up exactly with a textarea. This tour follows that pipeline in order, with working pieces of the real code you can poke at.</p>
+      <ol class="pipeline">
+        <li><a href="#tokens"><strong>Tokenize</strong><span>Words, single whitespace chars, single symbols</span><span class="stage-data">"the cat" → [the][␣][cat]</span></a></li>
+        <li><a href="#interning"><strong>Intern</strong><span>Each distinct token becomes an integer</span><span class="stage-data">[0][1][2]</span></a></li>
+        <li><a href="#myers"><strong>Myers bisect</strong><span>Shortest edit script in linear memory</span><span class="stage-data">delA, insB bitmaps</span></a></li>
+        <li><a href="#ops"><strong>Op list</strong><span>Merge both bitmaps into one sequence</span><span class="stage-data">= − + =</span></a></li>
+        <li><a href="#cleanup"><strong>Cleanup</strong><span>Absorb tiny equalities between edits</span><span class="stage-data">= → ~</span></a></li>
+        <li><a href="#marks"><strong>Marks</strong><span>Per-character flags, line flags, word counts</span><span class="stage-data">Uint8Array(len+1)</span></a></li>
+        <li><a href="#paint"><strong>Paint</strong><span>CSS Custom Highlights over Ranges</span><span class="stage-data">::highlight(del)</span></a></li>
+        <li><a href="#overlay"><strong>Measure</strong><span>Place whitespace and invisible markers</span><span class="stage-data">getClientRects()</span></a></li>
+      </ol>
+      <p style="margin-top:18px;font-size:14.5px;color:var(--muted)">Line numbers in the code panels refer to <code>index.html</code> exactly as it is on disk. The quizzes along the way don't count toward anything; the last section has a scored check.</p>
+    </section>
+
+    <!-- 1 -->
+    <section id="sandwich">
+      <div class="eyebrow">Before any JavaScript</div>
+      <h2>The editor sandwich</h2>
+      <p>A <code>&lt;textarea&gt;</code> can only show plain text in one colour. To get coloured words and dotted spaces inside something you can still type in, each side of the tool stacks three layers in one <code>.editor</code> box:</p>
+      <ul>
+        <li><b>Backdrop</b> (bottom). A <code>div</code> with the same text, one child <code>div</code> per line, its text coloured <code>transparent</code>. The diff colours and the line-number gutter live here.</li>
+        <li><b>Overlay</b> (middle). An empty, absolutely positioned layer that holds small <code>&lt;i class="m"&gt;</code> markers for spaces, tabs, newlines and invisible characters, each placed at a measured pixel position.</li>
+        <li><b>Textarea</b> (top). The real input. Its background is transparent, so you see the colours from below through it, but it draws the visible glyphs and the caret.</li>
+      </ul>
+      <p>The trick only works if the backdrop wraps text at exactly the same places as the textarea. That's why both share one CSS rule for padding, font, line height, <code>white-space: pre-wrap</code> and <code>tab-size</code>. Pull the layers apart below and edit the text to see that each layer follows along.</p>
+
+      <div class="widget">
+        <div class="widget-head">
+          <span class="title">Pull the layers apart</span>
+          <div class="controls">
+            <button class="primary" id="explode" aria-pressed="false">Explode layers</button>
+            <label><input type="checkbox" id="lyBd" checked> Backdrop</label>
+            <label><input type="checkbox" id="lyOv" checked> Overlay</label>
+            <label><input type="checkbox" id="lyTa" checked> Textarea text</label>
+          </div>
+        </div>
+        <div class="stage" id="stage">
+          <div class="mini ins" id="layerMini">
+            <span class="ltag t-bd">Backdrop · highlights</span>
+            <span class="ltag t-ov">Overlay · markers</span>
+            <span class="ltag t-ta">Textarea · glyphs + caret</span>
+            <div class="backdrop"></div>
+            <div class="overlay"></div>
+            <textarea id="layerTa" spellcheck="false" aria-label="Sample text (after)"></textarea>
+          </div>
+        </div>
+        <p class="readout" style="margin:10px 0 0">This pane is the “After” side of a diff against a fixed “Before” text: <span id="layerBefore"></span></p>
+      </div>
+
+      <p>One detail to notice: the textarea is <code>position: absolute; inset: 0</code> and the overlay is too, so neither takes up space. The backdrop is the only layer in normal flow, so <b>the backdrop decides how tall the editor is</b>. There is no auto-resize code for the textarea. When you add a line, the next render adds a <code>div</code> to the backdrop, the box grows, and the textarea stretches to fill it. An empty line gets a <code>&lt;br&gt;</code> so its <code>div</code> still has one line of height.</p>
+      <details class="src"><summary>The CSS that makes the layers agree <b>index.html:87–114</b></summary><pre class="code" style="counter-reset: cl 86"><span class="cl"><span class="cm">  /* Editor = plain-text backdrop (line/diff colours) + marker overlay + transparent textarea on top.</span></span><span class="cl">     The backdrop holds exactly one text node per line so it wraps identically to the textarea. */</span><span class="cl">  .editor {</span><span class="cl">    position: relative;</span><span class="cl">    background: var(--panel);</span><span class="cl">    border: 1px solid var(--border);</span><span class="cl">    border-radius: 8px;</span><span class="cl">  }</span><span class="cl">  .editor:focus-within { border-color: var(--muted); }</span><span class="cl">  .backdrop, .editor textarea {</span><span class="cl">    margin: 0; border: 0;</span><span class="cl">    padding: 14px 16px 14px 52px;</span><span class="cl">    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;</span><span class="cl">    font-size: 16px; line-height: 1.65; letter-spacing: 0;</span><span class="cl">    white-space: pre-wrap; overflow-wrap: break-word; word-break: normal;</span><span class="cl">    tab-size: 4;</span><span class="cl">  }</span><span class="cl">  .backdrop {</span><span class="cl">    min-height: 320px;</span><span class="cl">    color: transparent;</span><span class="cl">    counter-reset: ln;</span><span class="cl">  }</span><span class="cl">  .overlay { position: absolute; inset: 0; pointer-events: none; z-index: 1; }</span><span class="cl">  .editor textarea {</span><span class="cl">    position: absolute; inset: 0; width: 100%; height: 100%;</span><span class="cl">    resize: none; overflow: hidden; outline: none;</span><span class="cl">    background: transparent; color: var(--text); caret-color: var(--caret);</span><span class="cl">  }</span></pre></details>
+      <div class="quiz" data-q="height"></div>
+    </section>
+
+    <!-- 2 -->
+    <section id="tokens">
+      <div class="eyebrow">Stage 1</div>
+      <h2>Tokenizing</h2>
+      <p>The diff doesn't compare characters or lines. It compares <b>tokens</b>, produced by one regular expression:</p>
+      <details class="src" open><summary>Tokenizer <b>index.html:335–337</b></summary><pre class="code" style="counter-reset: cl 334"><span class="cl">  const TOKEN_RE = /[\p{L}\p{N}\p{M}_]+|\s|./gsu;</span><span class="cl">  const tokenize = s =&gt; [...s.matchAll(TOKEN_RE)].map(m =&gt; ({ t: m[0], o: m.index }));</span><span class="cl">  const isWs = t =&gt; /^\s+$/u.test(t);</span></pre></details>
+      <p>The alternatives are tried left to right at each position:</p>
+      <ol>
+        <li><code>[\p{L}\p{N}\p{M}_]+</code> grabs a run of letters, digits, combining marks and underscores. That's a “word”. Including <code>\p{M}</code> keeps an accented letter written as <i>e</i> + a combining accent in one token.</li>
+        <li><code>\s</code> matches exactly <b>one</b> whitespace character. Two spaces are two tokens, so turning a double space into a single one shows as one deleted space instead of a replaced run.</li>
+        <li><code>.</code> takes any other single character: punctuation, symbols, emoji. The <code>s</code> flag lets <code>.</code> match newlines (though <code>\s</code> catches them first), and the <code>u</code> flag makes it step by code point, so an emoji counts as one token, not two UTF-16 halves.</li>
+      </ol>
+      <p>Each token keeps its text <code>t</code> and its start offset <code>o</code> in the original string. That offset is what later turns token-level results back into character positions.</p>
+
+      <div class="widget">
+        <div class="widget-head"><span class="title">Tokenizer playground</span><span class="tag">Real regex</span></div>
+        <input type="text" id="tokIn" aria-label="Text to tokenize" value="Don't  stop—café costs $12.50 👍🏽">
+        <div class="insert-row" id="tokPresets">
+          <button data-v="Don't  stop—café costs $12.50 👍🏽">Mixed</button>
+          <button data-v="snake_case vs kebab-case">Underscores</button>
+          <button data-v="e&#769; vs é">Combining accent</button>
+          <button data-v="a&#160;b&#8203;c">NBSP + ZWSP</button>
+          <button data-v="👩&#8205;💻 ❤&#65039;">Emoji sequences</button>
+        </div>
+        <div class="toks" id="tokOut"></div>
+        <p class="readout" id="tokStats" style="margin:12px 0 0"></p>
+      </div>
+      <p>Try the emoji presets. A ZWJ sequence like 👩‍💻 is three tokens (woman, zero-width joiner, laptop), because the joiner isn't a letter. And ❤️ splits into the heart plus a variation selector: <code>U+FE0F</code> is a combining mark, but the heart before it isn't a letter, so the mark starts its own word run. These splits are harmless; they only affect how finely an edit inside an emoji is reported.</p>
+      <div class="quiz" data-q="tokcount"></div>
+      <div class="quiz" data-q="nbsp-ws"></div>
+    </section>
+
+    <!-- 3 -->
+    <section id="interning">
+      <div class="eyebrow">Stage 2</div>
+      <h2>Interning tokens as integers</h2>
+      <details class="src" open><summary>Start of computeDiff <b>index.html:351–357</b></summary><pre class="code" style="counter-reset: cl 350"><span class="cl">  function computeDiff(textA, textB) {</span><span class="cl">    const tA = tokenize(textA), tB = tokenize(textB);</span><span class="cl">    const ids = new Map();</span><span class="cl">    const id = t =&gt; { let v = ids.get(t.t); if (v === undefined) ids.set(t.t, v = ids.size); return v; };</span><span class="cl">    const a = Int32Array.from(tA, id), b = Int32Array.from(tB, id);</span><span class="cl">    const delA = new Uint8Array(a.length), insB = new Uint8Array(b.length);</span><span class="cl">    diffTokens(a, b, delA, insB);</span></pre></details>
+      <p><code>ids</code> is a <code>Map</code> shared by both texts. The first time a token string is seen it gets the next integer; after that every equal string maps to the same number. The two token lists become two <code>Int32Array</code>s, <code>a</code> and <code>b</code>. In the playground above, the small number under each token is its id. Notice the space always gets the same id.</p>
+      <p>Why bother? The diff's inner loops compare <code>a[x] === b[y]</code> a very large number of times. Comparing two small integers in a typed array is one machine operation. Comparing two strings means checking lengths and then characters. Interning pays the string cost once per token, up front.</p>
+      <p>The two output arrays, <code>delA</code> and <code>insB</code>, are <code>Uint8Array</code> bitmaps, meaning arrays of 0s and 1s with one entry per token: <code>delA[i] = 1</code> means token <i>i</i> of the old text was deleted, <code>insB[j] = 1</code> means token <i>j</i> of the new text was inserted. Everything not flagged is unchanged. That's the whole contract between the diff algorithm and the rest of the program.</p>
+      <div class="quiz" data-q="intern"></div>
+    </section>
+
+    <!-- 4 -->
+    <section id="myers">
+      <div class="eyebrow">Stage 3a</div>
+      <h2>Myers diff and the edit graph</h2>
+      <div class="note">
+        <p><b>Stage 3 in plain English.</b> This stage answers one question: <i>what is the smallest set of changes that turns the old text into the new text?</i></p>
+        <p>Each old token is either <b>kept</b> or <b>deleted</b>. Each new token is either <b>kept</b> or <b>inserted</b>. The aim is to keep as many tokens as possible, in their original order, so that the changes are as few as possible.</p>
+        <p><b>In:</b> the two token lists (as numbers, from Stage 2). <b>Out:</b> two arrays of 0s and 1s. <code>delA</code> marks which old tokens were deleted, and <code>insB</code> marks which new tokens were inserted. For <i>“the cat sat”</i> → <i>“the dog sat”</i>, both arrays come out as <code>[0, 0, 1, 0, 0]</code>: “cat” deleted, “dog” inserted, everything else kept.</p>
+        <p>Everything else in Stage 3 is <i>how</i> it finds the smallest set without trying every possibility. You don't need those details to follow the later stages, so it's fine to skim ahead to <a href="#ops">Stage 4</a>.</p>
+      </div>
+      <p>Finding the smallest set of deletions and insertions between two sequences is the same as finding their longest common subsequence. Eugene Myers' 1986 algorithm frames it as a shortest path on a grid called the <b>edit graph</b>:</p>
+      <ul>
+        <li>Old tokens <code>a</code> run along the top (x axis), new tokens <code>b</code> down the side (y axis). You start at the top-left corner (0, 0) and must reach the bottom-right (N, M).</li>
+        <li>A step <b>right</b> deletes <code>a[x]</code>. A step <b>down</b> inserts <code>b[y]</code>. Each costs 1.</li>
+        <li>Where <code>a[x] === b[y]</code> there's a free <b>diagonal</b>: the token is kept. A run of diagonals is called a <b>snake</b>.</li>
+      </ul>
+      <p>A position <code>(x, y)</code> means “I've used up the first <code>x</code> old tokens and the first <code>y</code> new ones”. Myers needs three more names: <code>d</code>, <code>k</code> and <code>V</code>. They're easiest to follow one at a time.</p>
+
+      <h3><code>d</code>: how much you've paid</h3>
+      <p><code>d</code> is the number of paid steps (rights plus downs) taken so far. Myers tries every route costing 0, then every route costing 1, then 2, and so on. The first cost that reaches the bottom-right corner is the answer, so the answer is always the cheapest one.</p>
+
+      <h3><code>k</code>: which lane you're in</h3>
+      <p><code>k = x − y</code>. Label every point in a small grid with its <code>k</code> and the pattern shows up: each diagonal line of the grid shares one value. That's why <code>k</code> is called a “diagonal”. Thinking of it as a <b>lane</b> may be easier.</p>
+      <div class="two" style="align-items:start; margin-bottom:14px">
+        <table class="vtable" aria-label="k = x − y for each point of a 3 by 3 grid">
+          <tr><th></th><th>x=0</th><th>x=1</th><th>x=2</th></tr>
+          <tr><th>y=0</th><td>0</td><td>1</td><td>2</td></tr>
+          <tr><th>y=1</th><td>−1</td><td>0</td><td>1</td></tr>
+          <tr><th>y=2</th><td>−2</td><td>−1</td><td>0</td></tr>
+        </table>
+        <table class="vtable" aria-label="What each move does to x, y and k">
+          <tr><th>move</th><th>x</th><th>y</th><th>k</th></tr>
+          <tr><td>diagonal (free)</td><td>+1</td><td>+1</td><td><b>same</b></td></tr>
+          <tr><td>right (delete)</td><td>+1</td><td>0</td><td><b>+1</b></td></tr>
+          <tr><td>down (insert)</td><td>0</td><td>+1</td><td><b>−1</b></td></tr>
+        </table>
+      </div>
+      <p>Free moves slide you along your lane. <b>Every paid move shifts you exactly one lane</b>: right for a delete, left for an insert.</p>
+
+      <h3>Why only lanes <code>−d, −d+2, …, d</code></h3>
+      <p>You start in lane 0, and each paid step moves you one lane left or right. It works like a walk where every step is one pace left or right:</p>
+      <ul>
+        <li><b>d = 0:</b> lane 0.</li>
+        <li><b>d = 1:</b> lane −1 or +1. Not lane 0, because your one paid step must have changed lanes.</li>
+        <li><b>d = 2:</b> right+right = +2, right+down or down+right = 0, down+down = −2. Never ±1.</li>
+        <li><b>d = 3:</b> −3, −1, +1, +3.</li>
+      </ul>
+      <p>The key fact is that <b>a paid step can never leave you in the same lane</b>. It's always exactly +1 or −1. So each paid step flips you between even lanes and odd lanes, like a light switch:</p>
+      <table class="vtable" aria-label="Which lanes are reachable at each cost d. Filled dots are reachable, middle dots are impossible." style="margin-bottom:14px">
+        <tr><th>lane →</th><th>−3</th><th>−2</th><th>−1</th><th>0</th><th>+1</th><th>+2</th><th>+3</th></tr>
+        <tr><th>d = 0</th><td></td><td></td><td></td><td>●</td><td></td><td></td><td></td></tr>
+        <tr><th>d = 1</th><td></td><td></td><td>●</td><td style="color:var(--muted)">·</td><td>●</td><td></td><td></td></tr>
+        <tr><th>d = 2</th><td></td><td>●</td><td style="color:var(--muted)">·</td><td>●</td><td style="color:var(--muted)">·</td><td>●</td><td></td></tr>
+        <tr><th>d = 3</th><td>●</td><td style="color:var(--muted)">·</td><td>●</td><td style="color:var(--muted)">·</td><td>●</td><td style="color:var(--muted)">·</td><td>●</td></tr>
+      </table>
+      <p>For example, could you be in lane +1 after 2 paid steps? Two steps of ±1 can only add up to +2, 0 or −2. Getting +1 would need one of the steps to be 0, and a paid step is never 0.</p>
+      <p>So at cost <code>d</code> the algorithm checks only the ● lanes: start at <code>−d</code>, add 2 each time, stop at <code>d</code>. The lanes in between (·) can't be reached, so they're skipped. That's what <code>k1 += 2</code> does in the loop at <code>index.html:275</code>.</p>
+
+      <h3><code>V</code>: the furthest point in each lane</h3>
+      <p>For each lane, Myers keeps only the furthest point reached at the current cost. If you know the lane <code>k</code> and <code>x</code>, then <code>y = x − k</code>, so a single number per lane is enough. <code>V[k]</code> stores that <code>x</code>. Why only the furthest? Of two points in the same lane at the same cost, the one further along has strictly less work left, so the other can be forgotten.</p>
+      <p>To fill lane <code>k</code> at cost <code>d</code>, there are only two ways in. One is a <b>down</b> step from lane <code>k+1</code>, which keeps <code>x</code>, giving <code>V[k+1]</code>. The other is a <b>right</b> step from lane <code>k−1</code>, which adds 1, giving <code>V[k−1] + 1</code>. Take whichever is bigger, then slide down any free diagonals.</p>
+
+      <h3>Worked example: <code>AB</code> → <code>BA</code></h3>
+      <div class="graph-wrap">
+        <svg width="300" height="250" viewBox="0 0 300 250" role="img" aria-label="Edit graph for AB to BA, with each point labelled by its lane k and the path delete A, keep B, insert A highlighted">
+          <g font-size="13" text-anchor="middle">
+            <text x="100" y="22">A</text><text x="180" y="22">B</text>
+            <text x="30" y="104">B</text><text x="30" y="184">A</text>
+            <text x="140" y="246" fill="var(--muted)" font-size="11">old → x · new ↓ y</text>
+          </g>
+          <g stroke="var(--line)" stroke-width="2">
+            <line x1="60" y1="60" x2="220" y2="60"/><line x1="60" y1="140" x2="220" y2="140"/><line x1="60" y1="220" x2="220" y2="220"/>
+            <line x1="60" y1="60" x2="60" y2="220"/><line x1="140" y1="60" x2="140" y2="220"/><line x1="220" y1="60" x2="220" y2="220"/>
+          </g>
+          <g stroke="var(--muted)" stroke-width="1.5" stroke-dasharray="5 4">
+            <line x1="140" y1="60" x2="220" y2="140"/><line x1="60" y1="140" x2="140" y2="220"/>
+          </g>
+          <polyline points="60,60 140,60 220,140 220,220" fill="none" stroke="var(--accent)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+          <g fill="var(--surface)" stroke="var(--ink)" stroke-width="1.5">
+            <circle cx="60" cy="60" r="5"/><circle cx="140" cy="60" r="5"/><circle cx="220" cy="60" r="5"/>
+            <circle cx="60" cy="140" r="5"/><circle cx="140" cy="140" r="5"/><circle cx="220" cy="140" r="5"/>
+            <circle cx="60" cy="220" r="5"/><circle cx="140" cy="220" r="5"/><circle cx="220" cy="220" r="5"/>
+          </g>
+          <g font-size="11" fill="var(--muted)">
+            <text x="66" y="54">k=0</text><text x="146" y="54">k=1</text><text x="226" y="54">k=2</text>
+            <text x="66" y="134">k=−1</text><text x="146" y="134">k=0</text><text x="226" y="134">k=1</text>
+            <text x="66" y="214">k=−2</text><text x="146" y="214">k=−1</text><text x="226" y="214">k=0</text>
+          </g>
+        </svg>
+      </div>
+      <p>Old is <code>A B</code> across the top, new is <code>B A</code> down the side. The dashed diagonals are where the tokens match: old <code>B</code> with new <code>B</code>, and old <code>A</code> with new <code>A</code>. The corner is <code>(2, 2)</code>, which is in lane 0.</p>
+      <ol>
+        <li><b>d = 0</b> (lane 0). Start at <code>(0,0)</code>. Old <code>A</code> ≠ new <code>B</code>, so there's no free diagonal to slide down. <code>V[0] = 0</code>.</li>
+        <li><b>d = 1</b> (lanes −1, +1).
+          <ul>
+            <li>Lane +1: step right from <code>(0,0)</code> to <code>(1,0)</code>, which <b>deletes A</b>. Old <code>B</code> = new <code>B</code>, so slide to <code>(2,1)</code>. <code>V[1] = 2</code>.</li>
+            <li>Lane −1: step down from <code>(0,0)</code> to <code>(0,1)</code>, which <b>inserts B</b>. Old <code>A</code> = new <code>A</code>, so slide to <code>(1,2)</code>. <code>V[−1] = 1</code>.</li>
+          </ul>
+          Neither is at the corner yet.</li>
+        <li><b>d = 2</b> (lanes −2, 0, +2). For lane 0, compare a down step from lane +1 (<code>V[1] = 2</code>) with a right step from lane −1 (<code>V[−1] + 1 = 2</code>). They tie, and both land on <code>(2,2)</code>, the corner.</li>
+      </ol>
+      <p><b>Edit distance 2.</b> The blue path is one answer: delete <code>A</code>, keep <code>B</code>, insert <code>A</code>. Going through lane −1 gives the other: insert <code>B</code>, keep <code>A</code>, delete <code>B</code>.</p>
+
+      <h3>Putting it together</h3>
+      <p>For each cost <code>d</code> = 0, 1, 2, …, visit every lane <code>k</code> you could be in (<code>−d</code>, <code>−d+2</code>, …, <code>d</code>). Step in from whichever neighbouring lane got further, slide along any free diagonals, and record the furthest <code>x</code> in <code>V[k]</code>. The first <code>d</code> where a lane reaches the corner is the edit distance.</p>
+
+      <div class="widget">
+        <div class="widget-head"><span class="title">Edit graph explorer</span><span class="tag">Runs the real bisect</span></div>
+        <div class="two">
+          <label class="field">Before (x axis)<input type="text" id="gA" value="ABCABBA"></label>
+          <label class="field">After (y axis)<input type="text" id="gB" value="CBABAC"></label>
+        </div>
+        <div class="controls" style="margin-top:10px">
+          <label>Tokens <select id="gMode"><option value="chars">one per letter</option><option value="words">real tokenizer</option></select></label>
+          <label>d = <input type="range" id="gD" min="0" max="3" value="0" aria-label="Edit cost d"> <b id="gDv" class="readout">0</b></label>
+          <button id="gPlay">Play</button>
+          <label><input type="checkbox" id="gPath"> Show final path</label>
+        </div>
+        <div class="graph-wrap" id="gSvg"></div>
+        <div class="legend">
+          <span><i style="background:var(--accent)"></i>forward search from (0,0)</span>
+          <span><i style="background:var(--rev)"></i>reverse search from (N,M)</span>
+          <span><i style="border:1.5px dashed var(--muted)"></i>free diagonal (tokens equal)</span>
+          <span><i style="background:var(--path)"></i>final edit path</span>
+        </div>
+        <p class="readout" id="gInfo" style="margin:12px 0 6px"></p>
+        <div class="vt-wrap" id="gTable"></div>
+      </div>
+      <p>The classic example from Myers' paper, <code>ABCABBA</code> → <code>CBABAC</code>, has edit distance 5. Slide <code>d</code> upward and watch the blue frontier spread out from the top-left one diagonal pair at a time. The table under the graph is the <code>V</code> array: for each lane <code>k</code>, the furthest <code>x</code> the search has reached. To see the small example above, type <code>AB</code> and <code>BA</code> into the boxes. The orange values come from a second search that runs backwards from the corner, which is explained in the next section.</p>
+      <div class="quiz" data-q="moves"></div>
+    </section>
+
+    <!-- 5 -->
+    <section id="bisect">
+      <div class="eyebrow">Stage 3b</div>
+      <h2>Bisection and recursion</h2>
+      <div class="note">
+        <p><b>In plain English.</b> Stage 3a tells you <i>how many</i> edits are needed. To know <i>which</i> tokens they are, you have to retrace the route you took. The simple way to do that is to save a snapshot at every step, which uses a lot of memory for long documents.</p>
+        <p><code>index.html</code> uses a trick instead: search from both ends at once and find where the two searches meet in the middle. That meeting point is definitely on a best route, so the problem can be split in two there: before the meeting point, and after it. Each half is smaller, so it gets solved the same way, splitting again and again until the pieces are trivial. For example, if one side of a piece is empty, everything on the other side must be an insert or a delete.</p>
+      </div>
+      <p>The details: plain Myers has a cost: to recover the actual path, you have to remember a copy of <code>V</code> for every <code>d</code>, and that's O(d²) memory. For two long documents that's a lot. The version in <code>index.html</code> (ported from Google's <i>diff-match-patch</i>) uses Myers' linear-space refinement instead:</p>
+      <ol>
+        <li>Run the search from <b>both ends at once</b>. <code>v1</code> grows forward from (0, 0); <code>v2</code> grows backward from (N, M), comparing tokens from the end (<code>a[a1 − 1 − x2]</code>).</li>
+        <li>As soon as a forward path and a reverse path overlap on the same diagonal, the meeting point lies on <i>some</i> optimal path. That's the <b>middle snake</b>. <code>bisect</code> returns its coordinates and throws both arrays away.</li>
+        <li>The problem splits there into two smaller ones, top-left and bottom-right, and <code>rec</code> solves each the same way.</li>
+      </ol>
+      <p>In the explorer, the orange frontier is <code>v2</code>. Slide <code>d</code> to the end and the ring marks the meeting point. Which pass detects the overlap depends on parity: <code>delta = N − M</code>. When <code>delta</code> is odd the forward pass checks (<code>front</code> is true); when even, the reverse pass does. That's because the two frontiers land on diagonals of matching parity at different moments.</p>
+      <details class="src" open><summary>bisect <b>index.html:266–306</b></summary><pre class="code" style="counter-reset: cl 265"><span class="cl"><span class="cm">  // Finds a point (x, y) on an optimal edit path through a[a0..a1) x b[b0..b1).</span></span><span class="cl">  function bisect(a, b, a0, a1, b0, b1) {</span><span class="cl">    const N = a1 - a0, M = b1 - b0;</span><span class="cl">    const maxD = Math.ceil((N + M) / 2), off = maxD, len = 2 * maxD;</span><span class="cl">    const v1 = new Int32Array(len + 2).fill(-1), v2 = new Int32Array(len + 2).fill(-1);</span><span class="cl">    v1[off + 1] = 0; v2[off + 1] = 0;</span><span class="cl">    const delta = N - M, front = (delta &amp; 1) !== 0;</span><span class="cl">    let k1s = 0, k1e = 0, k2s = 0, k2e = 0;</span><span class="cl">    for (let d = 0; d &lt; maxD; d++) {</span><span class="cl">      for (let k1 = -d + k1s; k1 &lt;= d - k1e; k1 += 2) {</span><span class="cl">        const ko = off + k1;</span><span class="cl">        let x1 = (k1 === -d || (k1 !== d &amp;&amp; v1[ko - 1] &lt; v1[ko + 1])) ? v1[ko + 1] : v1[ko - 1] + 1;</span><span class="cl">        let y1 = x1 - k1;</span><span class="cl">        while (x1 &lt; N &amp;&amp; y1 &lt; M &amp;&amp; a[a0 + x1] === b[b0 + y1]) { x1++; y1++; }</span><span class="cl">        v1[ko] = x1;</span><span class="cl">        if (x1 &gt; N) k1e += 2;</span><span class="cl">        else if (y1 &gt; M) k1s += 2;</span><span class="cl">        else if (front) {</span><span class="cl">          const k2o = off + delta - k1;</span><span class="cl">          if (k2o &gt;= 0 &amp;&amp; k2o &lt; len &amp;&amp; v2[k2o] !== -1 &amp;&amp; x1 &gt;= N - v2[k2o]) return [x1, y1];</span><span class="cl">        }</span><span class="cl">      }</span><span class="cl">      for (let k2 = -d + k2s; k2 &lt;= d - k2e; k2 += 2) {</span><span class="cl">        const ko = off + k2;</span><span class="cl">        let x2 = (k2 === -d || (k2 !== d &amp;&amp; v2[ko - 1] &lt; v2[ko + 1])) ? v2[ko + 1] : v2[ko - 1] + 1;</span><span class="cl">        let y2 = x2 - k2;</span><span class="cl">        while (x2 &lt; N &amp;&amp; y2 &lt; M &amp;&amp; a[a1 - 1 - x2] === b[b1 - 1 - y2]) { x2++; y2++; }</span><span class="cl">        v2[ko] = x2;</span><span class="cl">        if (x2 &gt; N) k2e += 2;</span><span class="cl">        else if (y2 &gt; M) k2s += 2;</span><span class="cl">        else if (!front) {</span><span class="cl">          const k1o = off + delta - k2;</span><span class="cl">          if (k1o &gt;= 0 &amp;&amp; k1o &lt; len &amp;&amp; v1[k1o] !== -1) {</span><span class="cl">            const x1 = v1[k1o], y1 = off + x1 - k1o;</span><span class="cl">            if (x1 &gt;= N - x2) return [x1, y1];</span><span class="cl">          }</span><span class="cl">        }</span><span class="cl">      }</span><span class="cl">    }</span><span class="cl">    return null;</span><span class="cl">  }</span></pre></details>
+      <p>Some lines worth reading slowly:</p>
+      <ul>
+        <li><b>Line 277.</b> <code>k1 === -d</code> means you're on the lowest diagonal and can only have come down from <code>k+1</code>. Otherwise pick the neighbour with the larger <code>x</code>. The pick determines whether the paid step was a down (insert) or a right (delete).</li>
+        <li><b>Line 279.</b> The snake: slide diagonally while tokens match. This is where interning pays off.</li>
+        <li><b>Lines 281–282.</b> If a path runs off the right edge or the bottom, the diagonals beyond it are useless. <code>k1e</code>/<code>k1s</code> shrink the loop range so they're skipped from then on.</li>
+        <li><b>Lines 284–285.</b> Reverse diagonal <code>k2</code> corresponds to forward diagonal <code>delta − k1</code>. If the reverse path on that diagonal has covered the remaining distance (<code>x1 ≥ N − v2</code>), the paths overlap.</li>
+      </ul>
+      <h3>The recursive driver</h3>
+      <details class="src" open><summary>diffTokens <b>index.html:250–264</b></summary><pre class="code" style="counter-reset: cl 249"><span class="cl">  function diffTokens(a, b, delA, insB) {</span><span class="cl">    const deadline = performance.now() + 500;</span><span class="cl">    const all = (a0, a1, b0, b1) =&gt; { delA.fill(1, a0, a1); insB.fill(1, b0, b1); };</span><span class="cl">    const rec = (a0, a1, b0, b1) =&gt; {</span><span class="cl">      while (a0 &lt; a1 &amp;&amp; b0 &lt; b1 &amp;&amp; a[a0] === b[b0]) { a0++; b0++; }</span><span class="cl">      while (a0 &lt; a1 &amp;&amp; b0 &lt; b1 &amp;&amp; a[a1 - 1] === b[b1 - 1]) { a1--; b1--; }</span><span class="cl">      if (a0 === a1 || b0 === b1) return all(a0, a1, b0, b1);</span><span class="cl">      const N = a1 - a0, M = b1 - b0;</span><span class="cl">      const s = performance.now() &lt; deadline ? bisect(a, b, a0, a1, b0, b1) : null;</span><span class="cl">      if (!s || (s[0] === 0 &amp;&amp; s[1] === 0) || (s[0] === N &amp;&amp; s[1] === M)) return all(a0, a1, b0, b1);</span><span class="cl">      rec(a0, a0 + s[0], b0, b0 + s[1]);</span><span class="cl">      rec(a0 + s[0], a1, b0 + s[1], b1);</span><span class="cl">    };</span><span class="cl">    rec(0, a.length, 0, b.length);</span><span class="cl">  }</span></pre></details>
+      <p><code>rec</code> always narrows the problem before doing real work:</p>
+      <ul>
+        <li><b>Trim</b> the common prefix and suffix (lines 254–255). Most edits touch a small part of the text, so this alone often shrinks the work to a few tokens.</li>
+        <li>If one side is now empty, everything left on the other side is a pure delete or insert: <code>all()</code> fills those bitmap ranges with 1 and returns.</li>
+        <li>Otherwise bisect, and recurse on both halves.</li>
+      </ul>
+      <p>Two safety rails make sure the recursion always ends. First, a <b>500 ms deadline</b>: once it passes, <code>bisect</code> isn't called any more and each remaining subproblem is just marked as fully changed. The result is still a correct diff, only less minimal. Second, if the split point is a corner, <code>(0, 0)</code> or <code>(N, M)</code>, recursing would hand back the identical problem forever, so it falls back to <code>all()</code> as well.</p>
+      <div class="quiz" data-q="bisect-why"></div>
+      <div class="quiz" data-q="deadline"></div>
+      <div class="note">
+        <p><b>What Stage 3 hands back.</b> All of the above only ever does one thing to the output: it sets entries of <code>delA</code> and <code>insB</code> to 1. When it finishes, those two arrays are the whole result. Every old token is marked deleted or not, and every new token is marked inserted or not. Stage 4 turns them into one ordered list of edits.</p>
+      </div>
+    </section>
+
+    <!-- 6 -->
+    <section id="ops">
+      <div class="eyebrow">Stage 4</div>
+      <h2>Building the op list</h2>
+      <p>First, a recap of what the diff step (Stage 3) actually gives back. It doesn't return a list of changes. It fills in two arrays of 0s and 1s, one entry per token. The code calls these <b>bitmaps</b>:</p>
+      <ul>
+        <li><code>delA</code> has one entry per <b>old</b> token. 1 means “this token was deleted”.</li>
+        <li><code>insB</code> has one entry per <b>new</b> token. 1 means “this token was inserted”.</li>
+      </ul>
+      <p>For example, <i>“the cat sat”</i> → <i>“the dog sat”</i> (␣ is a space token):</p>
+      <div class="vt-wrap" style="margin-bottom:14px">
+        <table class="vtable" aria-label="Bitmaps for the cat sat to the dog sat">
+          <tr><th>old token</th><td>the</td><td>␣</td><td>cat</td><td>␣</td><td>sat</td></tr>
+          <tr><th>delA</th><td>0</td><td>0</td><td><b>1</b></td><td>0</td><td>0</td></tr>
+          <tr><th>new token</th><td>the</td><td>␣</td><td>dog</td><td>␣</td><td>sat</td></tr>
+          <tr><th>insB</th><td>0</td><td>0</td><td><b>1</b></td><td>0</td><td>0</td></tr>
+        </table>
+      </div>
+      <p>Each array only describes its own side. <code>delA</code> says “cat was removed from the old text” and <code>insB</code> says “dog was added to the new text”. Neither says that <i>dog</i> took <i>cat</i>'s place. The next stage (cleanup) needs to see the whole edit as one sequence, read left to right, like a recipe for turning the old text into the new one. Each step in that recipe is an <b>op</b> (short for operation), and there are three kinds:</p>
+      <ul>
+        <li><code>['=', i, j]</code>: <b>keep</b>. Old token <code>i</code> and new token <code>j</code> are the same, unchanged.</li>
+        <li><code>['-', i]</code>: <b>delete</b> old token <code>i</code>.</li>
+        <li><code>['+', j]</code>: <b>insert</b> new token <code>j</code>.</li>
+      </ul>
+      <p>The <b>op list</b> for the example:</p>
+      <div class="vt-wrap" style="margin-bottom:14px">
+        <table class="vtable" aria-label="Op list for the cat sat to the dog sat">
+          <tr><th>op</th><td>=</td><td>=</td><td>−</td><td>+</td><td>=</td><td>=</td></tr>
+          <tr><th>token</th><td>the</td><td>␣</td><td>cat</td><td>dog</td><td>␣</td><td>sat</td></tr>
+        </table>
+      </div>
+      <p>Read it as: keep “the”, keep the space, delete “cat”, insert “dog”, keep the space, keep “sat”. Follow those steps on the old text and you end up with the new one.</p>
+      <p>To build this list, <code>computeDiff</code> walks both bitmaps at the same time, with one cursor for each: <code>i</code> for old and <code>j</code> for new.</p>
+      <details class="src" open><summary>Merging bitmaps into ops <b>index.html:359–364</b></summary><pre class="code" style="counter-reset: cl 358"><span class="cl">    const ops = [];</span><span class="cl">    for (let i = 0, j = 0; i &lt; a.length || j &lt; b.length;) {</span><span class="cl">      if (i &lt; a.length &amp;&amp; delA[i]) ops.push(['-', i++]);</span><span class="cl">      else if (j &lt; b.length &amp;&amp; insB[j]) ops.push(['+', j++]);</span><span class="cl">      else ops.push(['=', i++, j++]);</span><span class="cl">    }</span></pre></details>
+      <p>The priority order inside the loop matters. At each step a deletion at <code>i</code> wins, then an insertion at <code>j</code>; only when neither is flagged does it emit <code>'='</code> and advance both cursors. So inside every change, all the deletions come first, then all the insertions. A replaced word always reads as <code>- old</code>, <code>+ new</code>.</p>
+      <p>Why is it safe to assume <code>a[i]</code> and <code>b[j]</code> are the same token when neither is flagged? Because the unflagged tokens on each side are exactly the common subsequence, in order. The <i>n</i>-th unflagged token in <code>a</code> is always the <i>n</i>-th unflagged token in <code>b</code>.</p>
+      <p>A note on <code>i++</code> and <code>j++</code> in the loop: they're post-increments. <code>ops.push(['+', j++])</code> pushes the <i>current</i> value of <code>j</code>, then moves the cursor forward. It does the same as <code>ops.push(['+', j]); j = j + 1;</code>. So the stored ops are <code>['=', i, j]</code>, <code>['-', i]</code> and <code>['+', j]</code>.</p>
+      <p>Why do different ops store different indices? <code>i</code> and <code>j</code> are positions in the <b>token lists</b>, and each bitmap lines up with one list. <code>delA[i]</code> is about old token <code>i</code>, and <code>insB[j]</code> is about new token <code>j</code>. Each op records <i>which token it's about</i>:</p>
+      <ul>
+        <li>A <b>deleted</b> token only exists in the old text, so <code>'-'</code> stores <code>i</code>, its position in the old text's token list.</li>
+        <li>An <b>inserted</b> token only exists in the new text, so <code>'+'</code> stores <code>j</code>, its position in the new text's token list.</li>
+        <li>A <b>kept</b> token is in both, so <code>'='</code> stores both.</li>
+      </ul>
+      <p>The gotcha is only about where that number sits in the array. For <code>'='</code> and <code>'-'</code>, slot 1 is a position in the <b>old</b> text (side A). For <code>'+'</code>, it's a position in the <b>new</b> text (side B). The marking code in Stage 6 unpacks every op as <code>[t, i, j]</code>, so for a <code>'+'</code> op its variable called <code>i</code> actually holds a position in the new text. That's why it picks <code>t === '+' ? i : j</code>.</p>
+
+      <div class="widget" id="opw">
+        <div class="widget-head"><span class="title">Op list stepper</span><span class="tag">Runs the real loop</span></div>
+        <div class="two">
+          <label class="field">Before<input type="text" id="opA" value="the cat sat"></label>
+          <label class="field">After<input type="text" id="opB" value="a dog sat down"></label>
+        </div>
+        <div class="controls" style="margin-top:10px">
+          <label>Tokens <select id="opMode"><option value="words">real tokenizer</option><option value="chars">one per letter</option></select></label>
+          <button id="opBack">◀ Back</button>
+          <button id="opStep">Step ▶</button>
+          <button id="opAll">Run all</button>
+          <button id="opReset">Reset</button>
+          <button id="opOdd">Try a broken pair</button>
+        </div>
+        <p class="readout" style="margin:10px 0 6px">The bitmaps come from the real diff of the text above. <b>Click any 0 or 1 to flip it</b> and make your own.</p>
+        <div class="vt-wrap"><table class="vtable opw-grid" id="opGrid"></table></div>
+        <pre class="code opw-code" id="opCode"></pre>
+        <p class="opw-info" id="opInfo"></p>
+        <div class="field" style="margin-top:8px">Op list so far (hover an op to see its token)</div>
+        <div class="toks opw-ops" id="opOps"></div>
+        <p class="opw-warn" id="opWarn"></p>
+      </div>
+      <p>Try flipping bits so that the two sides keep a <i>different</i> number of tokens (a different number of 0s). The loop then pairs up tokens that aren't equal, and can even run past the end of a list. Myers never produces bitmaps like that, because every kept token is kept on both sides. The loop relies on that and doesn't check it.</p>
+      <p>So a broken pair can only come from a bug in Stage 3, never from normal use. Stage 3 marks tokens in only three ways, and each one keeps the two sides balanced. Trimming the common start and end leaves the same tokens unflagged on both sides. <code>all()</code> flags <i>everything</i> on both sides of a piece, so neither side keeps anything. That's how it handles an empty side, the 500 ms deadline and the corner fallback. Splitting in two applies the same rules to each half. If the bitmaps were ever broken anyway, you'd see wrong highlights, or a crash in the next stage, which reads <code>tA[i].t</code> for every <code>'='</code> op.</p>
+      <div class="quiz" data-q="oporder"></div>
+    </section>
+
+    <!-- 7 -->
+    <section id="cleanup">
+      <div class="eyebrow">Stage 5</div>
+      <h2>Semantic cleanup</h2>
+      <p>The shortest edit script is mathematically minimal but often hard to read. Change <i>“I think the cat”</i> to <i>“I know a dog”</i> and Myers keeps every space between the changed words, because spaces match. The result is confetti: red, white, red, white. A person reads it as one rewritten phrase.</p>
+      <p><code>absorbSmallEqualities</code> fixes this, following diff-match-patch's semantic cleanup. It groups the ops into alternating <b>segments</b> (a run of equal ops, then a run of changes, and so on), measuring each segment's length in characters on side A (<code>a</code>) and side B (<code>b</code>). Then it looks for an equal segment <code>q</code> squeezed between two change segments <code>p</code> and <code>n</code>. If <code>q</code> is no longer than the bigger side of <code>p</code> <b>and</b> no longer than the bigger side of <code>n</code>, it gets absorbed: its ops become <code>'~'</code> and the three segments merge into one larger change. <code>'~'</code> is a fourth op type, added only by this cleanup. It means “this token didn't actually change, but highlight it as part of the change around it”. Then it starts over, because the merged segment is bigger and may now swallow its next neighbour.</p>
+      <details class="src" open><summary>absorbSmallEqualities <b>index.html:308–333</b></summary><pre class="code" style="counter-reset: cl 307"><span class="cl"><span class="cm">  // Semantic cleanup (as in diff-match-patch): an unchanged stretch no longer than the</span></span><span class="cl"><span class="cm">  // changes on both sides of it (a lone "the", a space) is shown as part of one changed</span></span><span class="cl"><span class="cm">  // phrase, instead of the change being scattered as confetti around common words.</span></span><span class="cl"><span class="cm">  // Unchanged line breaks are never absorbed, so changes stay within their paragraphs.</span></span><span class="cl">  function absorbSmallEqualities(ops, tA, tB) {</span><span class="cl">    const segs = [];</span><span class="cl">    ops.forEach(([t, i], n) =&gt; {</span><span class="cl">      const eq = t === '=';</span><span class="cl">      let s = segs[segs.length - 1];</span><span class="cl">      if (!s || s.eq !== eq) segs.push(s = { eq, s: n, e: n, a: 0, b: 0, nl: false });</span><span class="cl">      s.e = n + 1;</span><span class="cl">      if (t === '+') s.b += tB[i].t.length; else s.a += tA[i].t.length;</span><span class="cl">      if (eq &amp;&amp; tA[i].t === '\n') s.nl = true;</span><span class="cl">    });</span><span class="cl">    for (let changed = true; changed;) {</span><span class="cl">      changed = false;</span><span class="cl">      for (let k = 1; k &lt; segs.length - 1; k++) {</span><span class="cl">        const p = segs[k - 1], q = segs[k], n = segs[k + 1];</span><span class="cl">        if (!q.eq || q.nl || q.a &gt; Math.max(p.a, p.b) || q.a &gt; Math.max(n.a, n.b)) continue;</span><span class="cl">        for (let i = q.s; i &lt; q.e; i++) ops[i] = ['~', ops[i][1], ops[i][2]];</span><span class="cl">        segs.splice(k - 1, 3, { eq: false, s: p.s, e: n.e, a: p.a + q.a + n.a, b: p.b + q.a + n.b });</span><span class="cl">        changed = true;</span><span class="cl">        break;</span><span class="cl">      }</span><span class="cl">    }</span><span class="cl">  }</span></pre></details>
+      <p>An equal segment that contains a newline (<code>q.nl</code>) is never absorbed, so a change can't bleed across paragraph boundaries. The <code>'~'</code> op keeps both indices <code>[i, j]</code>: the token is still marked on both sides, but it's known to be unchanged.</p>
+
+      <div class="widget" id="lab">
+        <div class="widget-head">
+          <span class="title">Diff lab</span><span class="tag">Real pipeline</span>
+        </div>
+        <div class="controls" style="margin-bottom:12px">
+          <label><input type="checkbox" id="labClean" checked> Semantic cleanup</label>
+          <label><input type="checkbox" id="labWs" checked> Show whitespace</label>
+          <span style="color:var(--muted)">Examples:</span>
+          <button data-ex="0">Confetti</button>
+          <button data-ex="1">Release note</button>
+          <button data-ex="2">Spelling only</button>
+          <button data-ex="3">Paragraphs</button>
+        </div>
+        <div class="two">
+          <div class="field">Before<div class="mini del" id="labL"><div class="backdrop"></div><div class="overlay"></div><textarea id="labTaL" spellcheck="false" aria-label="Before text"></textarea></div></div>
+          <div class="field">After<div class="mini ins" id="labR"><div class="backdrop"></div><div class="overlay"></div><textarea id="labTaR" spellcheck="false" aria-label="After text"></textarea></div></div>
+        </div>
+        <p class="readout" id="labStats" style="margin:12px 0"></p>
+        <h3 style="margin-top:6px">Segments before cleanup</h3>
+        <p class="readout" style="margin:0 0 8px">Dashed boxes are equal segments, solid boxes are changes. A box outlined in purple is an equality that cleanup absorbed. Labels show the segment's <code>a</code> and <code>b</code> lengths in characters.</p>
+        <div class="segs" id="labSegs"></div>
+        <h3>Ops after cleanup</h3>
+        <div class="toks" id="labOps"></div>
+        <div class="legend" style="margin-top:10px">
+          <span><i style="background:var(--sunken);border:1px solid var(--line)"></i>= unchanged</span>
+          <span><i style="background:var(--del-tok)"></i>− deleted</span>
+          <span><i style="background:var(--ins-tok)"></i>+ inserted</span>
+          <span><i style="background:var(--absorb)"></i>~ absorbed equality</span>
+        </div>
+        <h3>Highlight ranges</h3>
+        <div class="two readout" id="labRanges"></div>
+      </div>
+      <p>Load <b>Confetti</b> and turn cleanup off and on. With it off, each space between changed words is drawn white. With it on, the single spaces get absorbed, but <code>" sat on "</code> survives: at 8 characters it's longer than the 3-character changes on either side of it. Now try <b>Paragraphs</b>: the newline between the two edited lines stops the merge.</p>
+      <div class="quiz" data-q="absorb"></div>
+      <div class="quiz" data-q="newline"></div>
+    </section>
+
+    <!-- 8 -->
+    <section id="marks">
+      <div class="eyebrow">Stage 6</div>
+      <h2>Character marks, line flags and the word count</h2>
+      <details class="src" open><summary>From ops to marks <b>index.html:367–379</b></summary><pre class="code" style="counter-reset: cl 366"><span class="cl">    const markA = new Uint8Array(textA.length + 1), markB = new Uint8Array(textB.length + 1);</span><span class="cl">    let wordsDel = 0, wordsIns = 0;</span><span class="cl">    for (const [t, i, j] of ops) {</span><span class="cl">      if (t === '-' || t === '~') {</span><span class="cl">        const k = tA[i]; markA.fill(1, k.o, k.o + k.t.length);</span><span class="cl">        if (t === '-' &amp;&amp; !isWs(k.t)) wordsDel++;</span><span class="cl">      }</span><span class="cl">      if (t === '+' || t === '~') {</span><span class="cl">        const k = tB[t === '+' ? i : j]; markB.fill(1, k.o, k.o + k.t.length);</span><span class="cl">        if (t === '+' &amp;&amp; !isWs(k.t)) wordsIns++;</span><span class="cl">      }</span><span class="cl">    }</span><span class="cl">    return { A: lineInfo(textA, markA), B: lineInfo(textB, markB), wordsDel, wordsIns };</span></pre></details>
+      <p>Rendering doesn't care about tokens. It wants to know, per character, “is this changed?”. So each text gets a <code>Uint8Array</code> of <b>length + 1</b>, and every token of a <code>-</code>, <code>+</code> or <code>~</code> op fills its character span with 1. The extra slot at the end is never set. It exists so that “the character after the last line” can be read safely, without a bounds check, as you'll see in <code>lineInfo</code>.</p>
+      <p>Because newlines are tokens too, a deleted line break gets a 1 at the position of its <code>\n</code>. The overlay later reads exactly that slot to decide whether the ↵ marker should be coloured.</p>
+      <p>The word counts have two rules you can read straight off the code:</p>
+      <ul>
+        <li>Only <code>-</code> and <code>+</code> count. Absorbed <code>~</code> tokens are highlighted but not counted, since they didn't actually change.</li>
+        <li>A token counts unless it's whitespace (<code>isWs</code>). So <b>punctuation counts as a word</b>: a comma added after “Hello” reads as +1 word.</li>
+      </ul>
+      <p>If both counts are zero but the texts differ, the header says “Whitespace changes only”.</p>
+      <details class="src" open><summary>lineInfo <b>index.html:339–348</b></summary><pre class="code" style="counter-reset: cl 338"><span class="cl">  function lineInfo(text, mark) {</span><span class="cl">    const lines = text.split('\n'), starts = [], lineFlag = new Uint8Array(lines.length);</span><span class="cl">    let o = 0;</span><span class="cl">    lines.forEach((l, i) =&gt; {</span><span class="cl">      starts.push(o);</span><span class="cl">      for (let c = o; c &lt;= o + l.length; c++) if (mark[c]) { lineFlag[i] = 1; break; }</span><span class="cl">      o += l.length + 1;</span><span class="cl">    });</span><span class="cl">    return { lines, starts, mark, lineFlag };</span><span class="cl">  }</span></pre></details>
+      <p><code>lineInfo</code> splits the text into lines and records where each one starts. A line is flagged as changed (it gets the coloured gutter stripe) if any mark is set from its first character <b>up to and including its newline</b>: note the <code>&lt;=</code> in <code>c &lt;= o + l.length</code>. Join two lines together and the first one is flagged even if none of its visible characters changed, because its newline was deleted. For the last line that index lands on the spare slot, which is always 0.</p>
+      <div class="quiz" data-q="count"></div>
+      <div class="quiz" data-q="tilde-count"></div>
+    </section>
+
+    <!-- 9 -->
+    <section id="paint">
+      <div class="eyebrow">Stage 7</div>
+      <h2>Painting with CSS Custom Highlights</h2>
+      <p>The obvious way to colour changed words is wrapping them in <code>&lt;span&gt;</code>s. This tool deliberately doesn't. Each backdrop line is a <code>div</code> containing <b>exactly one text node</b>, so the backdrop's DOM is as close as possible to what the textarea lays out. Nothing extra can change line breaks, and character offset <code>i</code> in that line is simply offset <code>i</code> in that one text node.</p>
+      <details class="src" open><summary>renderBackdrop and applyHighlights <b>index.html:385–413</b></summary><pre class="code" style="counter-reset: cl 384"><span class="cl"><span class="cm">  // Backdrop: one &lt;div&gt; per line containing a single text node (no inline elements,</span></span><span class="cl"><span class="cm">  // which would change wrapping). Diff colouring uses CSS highlights over Ranges.</span></span><span class="cl">  function renderBackdrop(P, side) {</span><span class="cl">    const { lines, lineFlag } = side;</span><span class="cl">    let html = '';</span><span class="cl">    for (let i = 0; i &lt; lines.length; i++)</span><span class="cl">      html += `&lt;div class="ln${lineFlag[i] ? ' chg' : ''}"&gt;${lines[i] ? esc(lines[i]) : '&lt;br&gt;'}&lt;/div&gt;`;</span><span class="cl">    P.bd.innerHTML = html;</span><span class="cl">    P.side = side;</span><span class="cl">  }</span><span class="cl"> </span><span class="cl">  function applyHighlights(P) {</span><span class="cl">    if (!hasHighlights) return;</span><span class="cl">    const { lines, starts, mark } = P.side;</span><span class="cl">    const divs = P.bd.children, ranges = [];</span><span class="cl">    for (let li = 0; li &lt; lines.length; li++) {</span><span class="cl">      const node = divs[li].firstChild, len = lines[li].length, base = starts[li];</span><span class="cl">      if (!len) continue;</span><span class="cl">      let s = -1;</span><span class="cl">      for (let i = 0; i &lt;= len; i++) {</span><span class="cl">        const on = i &lt; len &amp;&amp; mark[base + i] === 1;</span><span class="cl">        if (on &amp;&amp; s &lt; 0) s = i;</span><span class="cl">        if (!on &amp;&amp; s &gt;= 0) {</span><span class="cl">          const r = new Range(); r.setStart(node, s); r.setEnd(node, i); ranges.push(r); s = -1;</span><span class="cl">        }</span><span class="cl">      }</span><span class="cl">    }</span><span class="cl">    CSS.highlights.set(P.hl, new Highlight(...ranges));</span><span class="cl">  }</span></pre></details>
+      <p>The colours come from the <a href="https://developer.mozilla.org/en-US/docs/Web/API/CSS_Custom_Highlight_API" target="_blank" rel="noopener">CSS Custom Highlight API</a>. <code>applyHighlights</code> scans each line's slice of the mark array and turns every contiguous run of 1s into a <code>Range</code> over the line's text node. All the ranges for one side go into one <code>Highlight</code>, registered under the name <code>del</code> or <code>ins</code>. The stylesheet then paints them:</p>
+      <details class="src" open><summary>Gutter stripe and highlight styles <b>index.html:116–126</b></summary><pre class="code" style="counter-reset: cl 115"><span class="cl">  .ln { position: relative; counter-increment: ln; }</span><span class="cl">  .ln::before {</span><span class="cl">    content: counter(ln);</span><span class="cl">    position: absolute; left: -52px; width: 40px; top: 0; bottom: 0;</span><span class="cl">    text-align: right; padding-right: 2px;</span><span class="cl">    color: var(--muted); font-size: 12px;</span><span class="cl">  }</span><span class="cl">  .left  .ln.chg::before { box-shadow: inset 3px 0 0 var(--del-tok); }</span><span class="cl">  .right .ln.chg::before { box-shadow: inset 3px 0 0 var(--ins-tok); }</span><span class="cl">  ::highlight(del) { background-color: var(--del-tok); }</span><span class="cl">  ::highlight(ins) { background-color: var(--ins-tok); }</span></pre></details>
+      <p>A highlight is paint only. It creates no boxes, can't affect layout, and the browser keeps it attached to the text as the text reflows. That's why, later, a window resize re-measures the markers but never recomputes the highlights. Line numbers are paint-only too: a CSS counter in a <code>::before</code> pulled 52px left into the backdrop's padding.</p>
+      <p>The “Highlight ranges” panel in the diff lab above lists the exact ranges built for the current texts. Ranges never cross lines, because each line is its own text node, so a change spanning a line break becomes two ranges plus a coloured ↵ marker.</p>
+      <p>Browsers without the API get a warning in the header and lose only the word colours. Gutter stripes, markers and counts still work.</p>
+      <div class="quiz" data-q="onetext"></div>
+    </section>
+
+    <!-- 10 -->
+    <section id="overlay">
+      <div class="eyebrow">Stage 8</div>
+      <h2>Measuring the overlay</h2>
+      <p>Highlights can colour text, but they can't draw a dot in the middle of a space or a ↵ at the end of a line. Those come from <code>renderOverlay</code>, which asks the browser where each interesting character actually ended up:</p>
+      <ol>
+        <li>Walk every line with <code>for (const ch of line)</code>. That iterates by <b>code point</b>, so an astral character (an emoji, a tag character) arrives as one <code>ch</code> of length 2.</li>
+        <li>For a space, tab or flagged invisible character, point a reusable <code>Range</code> at it, from <code>i</code> to <code>i + ch.length</code> in UTF-16 units, and read its rectangle with <code>getClientRects()</code>.</li>
+        <li>Subtract the overlay's own top-left corner. This gives coordinates relative to the overlay, so scrolling the page doesn't matter.</li>
+        <li>For every line but the last, add a ↵ marker just right of the line's last character. It uses the <b>last</b> rect of that character, which is on the final visual row if the line wraps. An empty line has no character to measure, so it uses the line div's left edge and computed line height.</li>
+      </ol>
+      <p>All markers are built as one HTML string and written with a single <code>innerHTML</code>, which is much faster than creating hundreds of elements one by one.</p>
+      <div class="widget">
+        <div class="widget-head"><span class="title">See the measurements</span>
+          <div class="controls">
+            <label><input type="checkbox" id="measDbg" checked> Outline every character's rect</label>
+          </div>
+        </div>
+        <p class="readout" style="margin:0 0 10px">Drag the bottom-right corner of the dashed box to change its width. A <code>ResizeObserver</code> re-measures every marker on each width change.</p>
+        <div class="resizer" id="measBox">
+          <div class="mini" id="measMini"><div class="backdrop"></div><div class="overlay"></div><textarea id="measTa" spellcheck="false" aria-label="Text for measuring"></textarea></div>
+        </div>
+        <div class="counter-row" style="margin-top:12px">
+          <div class="counter"><b id="measN">0</b><span>overlay renders</span></div>
+          <div class="counter"><b id="measM">0</b><span>markers placed</span></div>
+        </div>
+      </div>
+      <details class="src"><summary>renderOverlay <b>index.html:415–462</b></summary><pre class="code" style="counter-reset: cl 414"><span class="cl"><span class="cm">  // Overlay: markers for spaces, tabs, newlines and unusual invisible characters, placed</span></span><span class="cl"><span class="cm">  // at the measured position of each character in the backdrop.</span></span><span class="cl">  function renderOverlay(P) {</span><span class="cl">    const { lines, starts, mark } = P.side;</span><span class="cl">    const divs = P.bd.children;</span><span class="cl">    const origin = P.ov.getBoundingClientRect();</span><span class="cl">    const range = document.createRange();</span><span class="cl">    const found = new Map();</span><span class="cl">    let html = '';</span><span class="cl">    const box = (r, cls, extra = '', inner = '') =&gt; {</span><span class="cl">      html += `&lt;i class="m ${cls}"${extra} style="left:${r.left - origin.left}px;top:${r.top - origin.top}px;` +</span><span class="cl">              `width:${r.width}px;height:${r.height}px"&gt;${inner}&lt;/i&gt;`;</span><span class="cl">    };</span><span class="cl">    for (let li = 0; li &lt; lines.length; li++) {</span><span class="cl">      const line = lines[li], div = divs[li], node = div.firstChild, base = starts[li];</span><span class="cl">      let i = 0;</span><span class="cl">      for (const ch of line) {</span><span class="cl">        const cp = ch.codePointAt(0);</span><span class="cl">        const c = ch === ' ' ? 'sp' : ch === '\t' ? 'tab' : classify(cp);</span><span class="cl">        if (c) {</span><span class="cl">          range.setStart(node, i); range.setEnd(node, i + ch.length);</span><span class="cl">          const r = range.getClientRects()[0] || range.getBoundingClientRect();</span><span class="cl">          if (typeof c === 'string') box(r, c);</span><span class="cl">          else {</span><span class="cl">            box(r, 'k-' + c.kind, ` data-off="${base + i}"`, `&lt;b&gt;${label(cp)}&lt;/b&gt;`);</span><span class="cl">            if (!found.has(cp)) found.set(cp, { ...c, offs: [] });</span><span class="cl">            found.get(cp).offs.push(base + i);</span><span class="cl">          }</span><span class="cl">        }</span><span class="cl">        i += ch.length;</span><span class="cl">      }</span><span class="cl">      if (li &lt; lines.length - 1) {</span><span class="cl">        let x, top, h;</span><span class="cl">        if (line.length) {</span><span class="cl">          range.setStart(node, line.length - 1); range.setEnd(node, line.length);</span><span class="cl">          const rs = range.getClientRects(), r = rs[rs.length - 1];</span><span class="cl">          x = r.right; top = r.top; h = r.height;</span><span class="cl">        } else {</span><span class="cl">          const r = div.getBoundingClientRect(), cs = getComputedStyle(div);</span><span class="cl">          x = r.left; top = r.top; h = parseFloat(cs.lineHeight);</span><span class="cl">        }</span><span class="cl">        const d = mark[base + line.length] === 1 ? ' d' : '';</span><span class="cl">        box({ left: x, top, width: 9, height: h }, 'nl' + d);</span><span class="cl">      }</span><span class="cl">    }</span><span class="cl">    P.ov.innerHTML = html;</span><span class="cl">    renderChips(P, found);</span><span class="cl">  }</span></pre></details>
+      <div class="quiz" data-q="chlen"></div>
+      <div class="quiz" data-q="resize"></div>
+    </section>
+
+    <!-- 11 -->
+    <section id="invisibles">
+      <div class="eyebrow">Stage 8, continued</div>
+      <h2>Catching invisible characters</h2>
+      <p>Text pasted from Word, Slack or a web page often carries characters you can't see: non-breaking spaces, zero-width spaces, byte-order marks, direction overrides. They make two visually identical texts unequal. <code>classify</code> sorts every code point into one of three kinds, or none:</p>
+      <details class="src" open><summary>classify <b>index.html:224–234</b></summary><pre class="code" style="counter-reset: cl 223"><span class="cl"><span class="cm">  // Returns {kind, name} for a character that should be flagged, or null.</span></span><span class="cl">  function classify(cp) {</span><span class="cl">    if (cp === 0x0A || cp === 0x09 || cp === 0x20) return null;</span><span class="cl">    if (cp &lt; 0x20 || (cp &gt;= 0x7F &amp;&amp; cp &lt;= 0x9F)) return { kind: 'ctrl', name: 'CONTROL CHARACTER' };</span><span class="cl">    if (WIDE_SPACES.has(cp)) return { kind: 'space', name: NAMES[cp] };</span><span class="cl">    if (NAMES[cp]) return { kind: 'zero', name: NAMES[cp] };</span><span class="cl">    if (cp &gt;= 0x206A &amp;&amp; cp &lt;= 0x206F) return { kind: 'zero', name: 'DEPRECATED FORMAT CHARACTER' };</span><span class="cl">    if (cp &gt;= 0xFE00 &amp;&amp; cp &lt;= 0xFE0F) return { kind: 'zero', name: 'VARIATION SELECTOR' };</span><span class="cl">    if (cp &gt;= 0xE0000 &amp;&amp; cp &lt;= 0xE007F) return { kind: 'zero', name: 'TAG CHARACTER' };</span><span class="cl">    return null;</span><span class="cl">  }</span></pre></details>
+      <ul>
+        <li><b>ctrl</b>: C0 and C1 control characters, except newline and tab, which have their own markers.</li>
+        <li><b>space</b>: characters that take up width like a space but aren't U+0020. Drawn as an orange tinted box with a label.</li>
+        <li><b>zero</b>: zero-width and format characters, from the <code>NAMES</code> table plus a few ranges (variation selectors, tag characters). Drawn as a 3px pink bar with a label, since they have no width to fill.</li>
+      </ul>
+      <p>Each one found also goes into a <code>Map</code> keyed by code point, which becomes the chip row above each editor. Clicking a chip selects the next occurrence in the textarea with <code>setSelectionRange</code>, scrolls its marker into view, and flashes it.</p>
+
+      <div class="widget">
+        <div class="widget-head"><span class="title">Invisible-character inspector</span><span class="tag">Real classify()</span></div>
+        <textarea class="plain" id="invIn" spellcheck="false" aria-label="Text to inspect"></textarea>
+        <div class="insert-row" id="invBtns"></div>
+        <div class="tbl-wrap"><table class="inspect"><thead><tr><th>Offset</th><th>Code point</th><th>UTF-16 units</th><th>Kind</th><th>Label</th><th>Name</th></tr></thead><tbody id="invOut"></tbody></table></div>
+        <p class="readout" id="invSum" style="margin:10px 0 0"></p>
+      </div>
+      <p>The offsets in that table are UTF-16 offsets, the same unit <code>setSelectionRange</code> and <code>Range</code> use. Insert a TAG character (it's astral) and watch the following offsets jump by 2.</p>
+      <details class="src"><summary>renderChips <b>index.html:464–485</b></summary><pre class="code" style="counter-reset: cl 463"><span class="cl">  function renderChips(P, found) {</span><span class="cl">    P.chips.innerHTML = '';</span><span class="cl">    for (const [cp, info] of [...found].sort((x, y) =&gt; x[0] - y[0])) {</span><span class="cl">      const b = document.createElement('button');</span><span class="cl">      b.className = `chip k-${info.kind}`;</span><span class="cl">      b.textContent = `${hex(cp)} ${info.name} ×${info.offs.length}`;</span><span class="cl">      b.title = 'Click to jump to the next occurrence';</span><span class="cl">      let n = 0;</span><span class="cl">      b.onclick = () =&gt; {</span><span class="cl">        const off = info.offs[n++ % info.offs.length];</span><span class="cl">        P.ta.focus({ preventScroll: true });</span><span class="cl">        P.ta.setSelectionRange(off, off + String.fromCodePoint(cp).length);</span><span class="cl">        const m = P.ov.querySelector(`[data-off="${off}"]`);</span><span class="cl">        if (m) {</span><span class="cl">          m.scrollIntoView({ block: 'center', behavior: 'smooth' });</span><span class="cl">          m.classList.add('flash');</span><span class="cl">          setTimeout(() =&gt; m.classList.remove('flash'), 1200);</span><span class="cl">        }</span><span class="cl">      };</span><span class="cl">      P.chips.appendChild(b);</span><span class="cl">    }</span><span class="cl">  }</span></pre></details>
+      <div class="quiz" data-q="classify"></div>
+      <div class="quiz" data-q="hidews"></div>
+    </section>
+
+    <!-- 12 -->
+    <section id="loop">
+      <div class="eyebrow">Wiring it together</div>
+      <h2>The update loop</h2>
+      <p><code>update()</code> runs the whole pipeline: <code>computeDiff</code>, both backdrops, both highlight sets, both overlays, the header stats, then saves both texts to <code>localStorage</code>. It's only triggered three ways.</p>
+      <h3>Typing: coalesced with requestAnimationFrame</h3>
+      <p>Every <code>input</code> event calls <code>schedule()</code>. The first one sets <code>pending</code> and asks for an animation frame; any further events before that frame do nothing. So however many input events fire between two frames (fast typing, a big paste, an IME), the diff runs <b>once</b>, just before the next paint.</p>
+      <div class="widget">
+        <div class="widget-head"><span class="title">Count the coalescing</span></div>
+        <textarea class="plain" id="rafTa" spellcheck="false" aria-label="Type here">Type here as fast as you can…</textarea>
+        <div class="controls" style="margin:10px 0">
+          <button id="rafBurst">Fire 50 input events at once</button>
+          <button id="rafReset">Reset</button>
+        </div>
+        <div class="counter-row">
+          <div class="counter"><b id="rafIn">0</b><span>input events</span></div>
+          <div class="counter"><b id="rafUp">0</b><span>update() runs</span></div>
+        </div>
+      </div>
+      <h3>Resizing: overlay only</h3>
+      <p>A <code>ResizeObserver</code> on <code>&lt;main&gt;</code> compares the two backdrops' combined width to the last one. Only a width change alters wrapping, so a height change (the editor growing as you type) is ignored. When the width does change, only the overlays are re-rendered. Highlights reflow with the text on their own.</p>
+      <h3>Buttons: an explicit call</h3>
+      <p><b>Swap</b>, <b>← Use after as before</b> and <b>Clear</b> set <code>textarea.value</code> directly. Setting <code>value</code> from script doesn't fire an <code>input</code> event, so each handler calls <code>update()</code> itself. “Use after as before” then selects the right side, so the next revision you paste replaces it: that's the iterate-on-a-draft workflow.</p>
+      <h3>Persistence</h3>
+      <p>Texts live under <code>diff.before</code> and <code>diff.after</code>, the whitespace toggle under <code>diff.ws</code>. Every access is wrapped in <code>try/catch</code> so a blocked or private-mode storage doesn't break the page. One small curiosity: <code>update()</code> uses <code>store</code>, which is declared further down with <code>const</code>. That's fine, because <code>update()</code> is first <i>called</i> on the last line, after <code>store</code> exists. Calling it any earlier would throw a temporal-dead-zone error.</p>
+      <details class="src"><summary>update and the controls <b>index.html:487–542</b></summary><pre class="code" style="counter-reset: cl 486"><span class="cl">  function update() {</span><span class="cl">    const r = computeDiff(L.ta.value, R.ta.value);</span><span class="cl">    renderBackdrop(L, r.A);</span><span class="cl">    renderBackdrop(R, r.B);</span><span class="cl">    applyHighlights(L);</span><span class="cl">    applyHighlights(R);</span><span class="cl"><span class="cm">    // Marker positions are relative to each overlay, so chip rows changing height above is fine.</span></span><span class="cl">    renderOverlay(L);</span><span class="cl">    renderOverlay(R);</span><span class="cl">    const same = L.ta.value === R.ta.value;</span><span class="cl">    $('stats').innerHTML = same ? (L.ta.value ? 'Identical' : '')</span><span class="cl">      : (r.wordsDel || r.wordsIns)</span><span class="cl">        ? `&lt;span class="del"&gt;−${r.wordsDel}&lt;/span&gt; / &lt;span class="ins"&gt;+${r.wordsIns}&lt;/span&gt; words`</span><span class="cl">        : 'Whitespace changes only';</span><span class="cl">    store.set('text-compare.before', L.ta.value);</span><span class="cl">    store.set('text-compare.after', R.ta.value);</span><span class="cl">  }</span><span class="cl"> </span><span class="cl"><span class="cm">  // ---------- persistence &amp; controls ----------</span></span><span class="cl">  const store = {</span><span class="cl">    get(k) { try { return localStorage.getItem(k); } catch { return null; } },</span><span class="cl">    set(k, v) { try { localStorage.setItem(k, v); } catch {} },</span><span class="cl">  };</span><span class="cl"> </span><span class="cl">  let pending = false;</span><span class="cl">  const schedule = () =&gt; {</span><span class="cl">    if (pending) return;</span><span class="cl">    pending = true;</span><span class="cl">    requestAnimationFrame(() =&gt; { pending = false; update(); });</span><span class="cl">  };</span><span class="cl">  L.ta.addEventListener('input', schedule);</span><span class="cl">  R.ta.addEventListener('input', schedule);</span><span class="cl"> </span><span class="cl"><span class="cm">  // Re-measure markers when the width changes (wrapping changes).</span></span><span class="cl">  let lastW = 0;</span><span class="cl">  new ResizeObserver(() =&gt; {</span><span class="cl">    const w = L.bd.clientWidth + R.bd.clientWidth;</span><span class="cl">    if (w !== lastW) { lastW = w; if (L.side) { renderOverlay(L); renderOverlay(R); } }</span><span class="cl">  }).observe(document.querySelector('main'));</span><span class="cl"> </span><span class="cl">  const showWs = $('showWs');</span><span class="cl">  const applyWs = () =&gt; document.body.classList.toggle('hide-ws', !showWs.checked);</span><span class="cl">  showWs.addEventListener('change', () =&gt; { applyWs(); store.set('text-compare.ws', showWs.checked ? '1' : '0'); });</span><span class="cl"> </span><span class="cl">  $('swap').onclick = () =&gt; { [L.ta.value, R.ta.value] = [R.ta.value, L.ta.value]; update(); };</span><span class="cl">  $('promote').onclick = () =&gt; { L.ta.value = R.ta.value; update(); R.ta.focus(); R.ta.select(); };</span><span class="cl">  $('clear').onclick = () =&gt; {</span><span class="cl">    if ((L.ta.value || R.ta.value) &amp;&amp; !confirm('Clear both sides?')) return;</span><span class="cl">    L.ta.value = R.ta.value = ''; update();</span><span class="cl">  };</span><span class="cl"> </span><span class="cl">  L.ta.value = store.get('text-compare.before') || '';</span><span class="cl">  R.ta.value = store.get('text-compare.after') || '';</span><span class="cl">  showWs.checked = store.get('text-compare.ws') !== '0';</span><span class="cl">  applyWs();</span><span class="cl">  update();</span></pre></details>
+      <div class="quiz" data-q="raf"></div>
+      <div class="quiz" data-q="swap"></div>
+    </section>
+
+    <!-- 13 -->
+    <section id="exam">
+      <div class="eyebrow">Check yourself</div>
+      <h2>Final check</h2>
+      <p>Eight questions that combine stages. Each one is answerable from the code alone.</p>
+      <div id="examQs"></div>
+      <div class="score" id="examScore"><b id="examN">0 / 8</b><span id="examMsg">Answer all eight to see your score.</span><button id="examReset">Start over</button></div>
+    </section>
+
+    <footer>Built from index.html as it is on disk. The tokenizer, diff, cleanup, line info and classifier running on this page are copied verbatim from it.</footer>
+  </main>
+</div>
+
+<script>
+(() => {
+/* ===== Verbatim from index.html (lines 201–245) ===== */
+  const NAMES = {
+    0x00A0: 'NO-BREAK SPACE', 0x00AD: 'SOFT HYPHEN', 0x034F: 'COMBINING GRAPHEME JOINER',
+    0x061C: 'ARABIC LETTER MARK', 0x115F: 'HANGUL CHOSEONG FILLER', 0x1160: 'HANGUL JUNGSEONG FILLER',
+    0x17B4: 'KHMER VOWEL INHERENT AQ', 0x17B5: 'KHMER VOWEL INHERENT AA', 0x180E: 'MONGOLIAN VOWEL SEPARATOR',
+    0x2000: 'EN QUAD', 0x2001: 'EM QUAD', 0x2002: 'EN SPACE', 0x2003: 'EM SPACE',
+    0x2004: 'THREE-PER-EM SPACE', 0x2005: 'FOUR-PER-EM SPACE', 0x2006: 'SIX-PER-EM SPACE',
+    0x2007: 'FIGURE SPACE', 0x2008: 'PUNCTUATION SPACE', 0x2009: 'THIN SPACE', 0x200A: 'HAIR SPACE',
+    0x200B: 'ZERO WIDTH SPACE', 0x200C: 'ZERO WIDTH NON-JOINER', 0x200D: 'ZERO WIDTH JOINER',
+    0x200E: 'LEFT-TO-RIGHT MARK', 0x200F: 'RIGHT-TO-LEFT MARK',
+    0x2028: 'LINE SEPARATOR', 0x2029: 'PARAGRAPH SEPARATOR',
+    0x202A: 'LEFT-TO-RIGHT EMBEDDING', 0x202B: 'RIGHT-TO-LEFT EMBEDDING', 0x202C: 'POP DIRECTIONAL FORMATTING',
+    0x202D: 'LEFT-TO-RIGHT OVERRIDE', 0x202E: 'RIGHT-TO-LEFT OVERRIDE', 0x202F: 'NARROW NO-BREAK SPACE',
+    0x205F: 'MEDIUM MATHEMATICAL SPACE', 0x2060: 'WORD JOINER', 0x2061: 'FUNCTION APPLICATION',
+    0x2062: 'INVISIBLE TIMES', 0x2063: 'INVISIBLE SEPARATOR', 0x2064: 'INVISIBLE PLUS',
+    0x2066: 'LEFT-TO-RIGHT ISOLATE', 0x2067: 'RIGHT-TO-LEFT ISOLATE', 0x2068: 'FIRST STRONG ISOLATE',
+    0x2069: 'POP DIRECTIONAL ISOLATE', 0x3000: 'IDEOGRAPHIC SPACE', 0x3164: 'HANGUL FILLER',
+    0xFEFF: 'ZERO WIDTH NO-BREAK SPACE (BOM)', 0xFFA0: 'HALFWIDTH HANGUL FILLER',
+    0xFFF9: 'INTERLINEAR ANNOTATION ANCHOR', 0xFFFA: 'INTERLINEAR ANNOTATION SEPARATOR',
+    0xFFFB: 'INTERLINEAR ANNOTATION TERMINATOR',
+  };
+  const WIDE_SPACES = new Set([0x00A0, 0x1160, 0x115F, 0x202F, 0x205F, 0x3000, 0x3164, 0xFFA0,
+    0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200A]);
+
+  // Returns {kind, name} for a character that should be flagged, or null.
+  function classify(cp) {
+    if (cp === 0x0A || cp === 0x09 || cp === 0x20) return null;
+    if (cp < 0x20 || (cp >= 0x7F && cp <= 0x9F)) return { kind: 'ctrl', name: 'CONTROL CHARACTER' };
+    if (WIDE_SPACES.has(cp)) return { kind: 'space', name: NAMES[cp] };
+    if (NAMES[cp]) return { kind: 'zero', name: NAMES[cp] };
+    if (cp >= 0x206A && cp <= 0x206F) return { kind: 'zero', name: 'DEPRECATED FORMAT CHARACTER' };
+    if (cp >= 0xFE00 && cp <= 0xFE0F) return { kind: 'zero', name: 'VARIATION SELECTOR' };
+    if (cp >= 0xE0000 && cp <= 0xE007F) return { kind: 'zero', name: 'TAG CHARACTER' };
+    return null;
+  }
+  const hex = cp => 'U+' + cp.toString(16).toUpperCase().padStart(4, '0');
+  const SHORT = {
+    0x00A0: 'NBSP', 0x00AD: 'SHY', 0x034F: 'CGJ', 0x061C: 'ALM', 0x180E: 'MVS',
+    0x2002: 'ENSP', 0x2003: 'EMSP', 0x2007: 'FIGSP', 0x2008: 'PUNCSP', 0x2009: 'THINSP', 0x200A: 'HAIRSP',
+    0x200B: 'ZWSP', 0x200C: 'ZWNJ', 0x200D: 'ZWJ', 0x200E: 'LRM', 0x200F: 'RLM',
+    0x2028: 'LSEP', 0x2029: 'PSEP', 0x202A: 'LRE', 0x202B: 'RLE', 0x202C: 'PDF', 0x202D: 'LRO',
+    0x202E: 'RLO', 0x202F: 'NNBSP', 0x205F: 'MMSP', 0x2060: 'WJ', 0x2066: 'LRI', 0x2067: 'RLI',
+    0x2068: 'FSI', 0x2069: 'PDI', 0x3000: 'IDSP', 0xFEFF: 'BOM',
+  };
+  const label = cp => SHORT[cp] ||
+    (cp >= 0xFE00 && cp <= 0xFE0F ? 'VS' + (cp - 0xFDFF) : cp >= 0xE0000 && cp <= 0xE007F ? 'TAG' : hex(cp));
+/* ===== Verbatim from index.html (lines 250–348) ===== */
+  function diffTokens(a, b, delA, insB) {
+    const deadline = performance.now() + 500;
+    const all = (a0, a1, b0, b1) => { delA.fill(1, a0, a1); insB.fill(1, b0, b1); };
+    const rec = (a0, a1, b0, b1) => {
+      while (a0 < a1 && b0 < b1 && a[a0] === b[b0]) { a0++; b0++; }
+      while (a0 < a1 && b0 < b1 && a[a1 - 1] === b[b1 - 1]) { a1--; b1--; }
+      if (a0 === a1 || b0 === b1) return all(a0, a1, b0, b1);
+      const N = a1 - a0, M = b1 - b0;
+      const s = performance.now() < deadline ? bisect(a, b, a0, a1, b0, b1) : null;
+      if (!s || (s[0] === 0 && s[1] === 0) || (s[0] === N && s[1] === M)) return all(a0, a1, b0, b1);
+      rec(a0, a0 + s[0], b0, b0 + s[1]);
+      rec(a0 + s[0], a1, b0 + s[1], b1);
+    };
+    rec(0, a.length, 0, b.length);
+  }
+
+  // Finds a point (x, y) on an optimal edit path through a[a0..a1) x b[b0..b1).
+  function bisect(a, b, a0, a1, b0, b1) {
+    const N = a1 - a0, M = b1 - b0;
+    const maxD = Math.ceil((N + M) / 2), off = maxD, len = 2 * maxD;
+    const v1 = new Int32Array(len + 2).fill(-1), v2 = new Int32Array(len + 2).fill(-1);
+    v1[off + 1] = 0; v2[off + 1] = 0;
+    const delta = N - M, front = (delta & 1) !== 0;
+    let k1s = 0, k1e = 0, k2s = 0, k2e = 0;
+    for (let d = 0; d < maxD; d++) {
+      for (let k1 = -d + k1s; k1 <= d - k1e; k1 += 2) {
+        const ko = off + k1;
+        let x1 = (k1 === -d || (k1 !== d && v1[ko - 1] < v1[ko + 1])) ? v1[ko + 1] : v1[ko - 1] + 1;
+        let y1 = x1 - k1;
+        while (x1 < N && y1 < M && a[a0 + x1] === b[b0 + y1]) { x1++; y1++; }
+        v1[ko] = x1;
+        if (x1 > N) k1e += 2;
+        else if (y1 > M) k1s += 2;
+        else if (front) {
+          const k2o = off + delta - k1;
+          if (k2o >= 0 && k2o < len && v2[k2o] !== -1 && x1 >= N - v2[k2o]) return [x1, y1];
+        }
+      }
+      for (let k2 = -d + k2s; k2 <= d - k2e; k2 += 2) {
+        const ko = off + k2;
+        let x2 = (k2 === -d || (k2 !== d && v2[ko - 1] < v2[ko + 1])) ? v2[ko + 1] : v2[ko - 1] + 1;
+        let y2 = x2 - k2;
+        while (x2 < N && y2 < M && a[a1 - 1 - x2] === b[b1 - 1 - y2]) { x2++; y2++; }
+        v2[ko] = x2;
+        if (x2 > N) k2e += 2;
+        else if (y2 > M) k2s += 2;
+        else if (!front) {
+          const k1o = off + delta - k2;
+          if (k1o >= 0 && k1o < len && v1[k1o] !== -1) {
+            const x1 = v1[k1o], y1 = off + x1 - k1o;
+            if (x1 >= N - x2) return [x1, y1];
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  // Semantic cleanup (as in diff-match-patch): an unchanged stretch no longer than the
+  // changes on both sides of it (a lone "the", a space) is shown as part of one changed
+  // phrase, instead of the change being scattered as confetti around common words.
+  // Unchanged line breaks are never absorbed, so changes stay within their paragraphs.
+  function absorbSmallEqualities(ops, tA, tB) {
+    const segs = [];
+    ops.forEach(([t, i], n) => {
+      const eq = t === '=';
+      let s = segs[segs.length - 1];
+      if (!s || s.eq !== eq) segs.push(s = { eq, s: n, e: n, a: 0, b: 0, nl: false });
+      s.e = n + 1;
+      if (t === '+') s.b += tB[i].t.length; else s.a += tA[i].t.length;
+      if (eq && tA[i].t === '\n') s.nl = true;
+    });
+    for (let changed = true; changed;) {
+      changed = false;
+      for (let k = 1; k < segs.length - 1; k++) {
+        const p = segs[k - 1], q = segs[k], n = segs[k + 1];
+        if (!q.eq || q.nl || q.a > Math.max(p.a, p.b) || q.a > Math.max(n.a, n.b)) continue;
+        for (let i = q.s; i < q.e; i++) ops[i] = ['~', ops[i][1], ops[i][2]];
+        segs.splice(k - 1, 3, { eq: false, s: p.s, e: n.e, a: p.a + q.a + n.a, b: p.b + q.a + n.b });
+        changed = true;
+        break;
+      }
+    }
+  }
+
+  const TOKEN_RE = /[\p{L}\p{N}\p{M}_]+|\s|./gsu;
+  const tokenize = s => [...s.matchAll(TOKEN_RE)].map(m => ({ t: m[0], o: m.index }));
+  const isWs = t => /^\s+$/u.test(t);
+
+  function lineInfo(text, mark) {
+    const lines = text.split('\n'), starts = [], lineFlag = new Uint8Array(lines.length);
+    let o = 0;
+    lines.forEach((l, i) => {
+      starts.push(o);
+      for (let c = o; c <= o + l.length; c++) if (mark[c]) { lineFlag[i] = 1; break; }
+      o += l.length + 1;
+    });
+    return { lines, starts, mark, lineFlag };
+  }
+/* ===== End of verbatim code ===== */
+
+const $ = id => document.getElementById(id);
+const hasHL = typeof CSS !== 'undefined' && CSS.highlights && typeof Highlight !== 'undefined';
+const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const show = t => t === ' ' ? '␣' : t === '\n' ? '↵' : t === '\t' ? '⇥' : [...t].map(ch => {
+  const c = classify(ch.codePointAt(0)); return c ? '‹' + label(ch.codePointAt(0)) + '›' : ch;
+}).join('');
+
+// computeDiff from index.html, extended to return its intermediate data and to make cleanup optional.
+function diffFull(textA, textB, clean = true) {
+  const tA = tokenize(textA), tB = tokenize(textB);
+  const ids = new Map();
+  const id = t => { let v = ids.get(t.t); if (v === undefined) ids.set(t.t, v = ids.size); return v; };
+  const a = Int32Array.from(tA, id), b = Int32Array.from(tB, id);
+  const delA = new Uint8Array(a.length), insB = new Uint8Array(b.length);
+  diffTokens(a, b, delA, insB);
+  const ops = [];
+  for (let i = 0, j = 0; i < a.length || j < b.length;) {
+    if (i < a.length && delA[i]) ops.push(['-', i++]);
+    else if (j < b.length && insB[j]) ops.push(['+', j++]);
+    else ops.push(['=', i++, j++]);
+  }
+  const raw = ops.slice();
+  if (clean) absorbSmallEqualities(ops, tA, tB);
+  const markA = new Uint8Array(textA.length + 1), markB = new Uint8Array(textB.length + 1);
+  let wordsDel = 0, wordsIns = 0;
+  for (const [t, i, j] of ops) {
+    if (t === '-' || t === '~') { const k = tA[i]; markA.fill(1, k.o, k.o + k.t.length); if (t === '-' && !isWs(k.t)) wordsDel++; }
+    if (t === '+' || t === '~') { const k = tB[t === '+' ? i : j]; markB.fill(1, k.o, k.o + k.t.length); if (t === '+' && !isWs(k.t)) wordsIns++; }
+  }
+  return { tA, tB, ids, raw, ops, A: lineInfo(textA, markA), B: lineInfo(textB, markB), wordsDel, wordsIns };
+}
+
+// A small copy of the tool's editor: backdrop + overlay + textarea, rendered the same way.
+class Mini {
+  constructor(el, hl, opts = {}) {
+    this.el = el; this.bd = el.querySelector('.backdrop'); this.ov = el.querySelector('.overlay');
+    this.ta = el.querySelector('textarea'); this.hl = hl; this.debug = !!opts.debug; this.renders = 0; this.markers = 0; this.frozen = false;
+  }
+  render(side) {
+    this.side = side;
+    let html = '';
+    for (let i = 0; i < side.lines.length; i++)
+      html += `<div class="ln${side.lineFlag[i] ? ' chg' : ''}">${side.lines[i] ? esc(side.lines[i]) : '<br>'}</div>`;
+    this.bd.innerHTML = html;
+    this.paint();
+    this.measure();
+  }
+  paint() {
+    const { lines, starts, mark } = this.side, divs = this.bd.children, ranges = [];
+    this.ranges = [];
+    for (let li = 0; li < lines.length; li++) {
+      const node = divs[li].firstChild, len = lines[li].length, base = starts[li];
+      if (!len) continue;
+      let s = -1;
+      for (let i = 0; i <= len; i++) {
+        const on = i < len && mark[base + i] === 1;
+        if (on && s < 0) s = i;
+        if (!on && s >= 0) {
+          this.ranges.push([li, s, i, lines[li].slice(s, i)]);
+          if (hasHL) { const r = new Range(); r.setStart(node, s); r.setEnd(node, i); ranges.push(r); }
+          s = -1;
+        }
+      }
+    }
+    if (hasHL && this.hl) CSS.highlights.set(this.hl, new Highlight(...ranges));
+  }
+  measure() {
+    if (!this.side || this.frozen) return;
+    const { lines, starts, mark } = this.side, divs = this.bd.children;
+    const origin = this.ov.getBoundingClientRect(), range = document.createRange();
+    let html = '', n = 0;
+    const box = (r, cls, inner = '') => {
+      n++;
+      html += `<i class="m ${cls}" style="left:${r.left - origin.left}px;top:${r.top - origin.top}px;width:${r.width}px;height:${r.height}px">${inner}</i>`;
+    };
+    for (let li = 0; li < lines.length; li++) {
+      const line = lines[li], div = divs[li], node = div.firstChild;
+      let i = 0;
+      for (const ch of line) {
+        const cp = ch.codePointAt(0);
+        const c = ch === ' ' ? 'sp' : ch === '\t' ? 'tab' : classify(cp);
+        if (c || this.debug) {
+          range.setStart(node, i); range.setEnd(node, i + ch.length);
+          if (this.debug) for (const r of range.getClientRects()) box(r, 'dbg');
+          if (c) {
+            const r = range.getClientRects()[0] || range.getBoundingClientRect();
+            if (typeof c === 'string') box(r, c); else box(r, 'k-' + c.kind, `<b>${label(cp)}</b>`);
+          }
+        }
+        i += ch.length;
+      }
+      if (li < lines.length - 1) {
+        let x, top, h;
+        if (line.length) {
+          range.setStart(node, line.length - 1); range.setEnd(node, line.length);
+          const rs = range.getClientRects(), r = rs[rs.length - 1];
+          x = r.right; top = r.top; h = r.height;
+        } else {
+          const r = div.getBoundingClientRect();
+          x = r.left; top = r.top; h = parseFloat(getComputedStyle(div).lineHeight);
+        }
+        box({ left: x, top, width: 9, height: h }, 'nl' + (mark[starts[li] + line.length] === 1 ? ' d' : ''));
+      }
+    }
+    this.ov.innerHTML = html;
+    this.renders++; this.markers = n;
+  }
+}
+const rafSchedule = fn => { let p = false; return () => { if (p) return; p = true; requestAnimationFrame(() => { p = false; fn(); }); }; };
+
+/* ---------- Layers demo ---------- */
+const LAYER_BEFORE = 'Our team shipped the billing page on Monday.\nIt broke checkout for a day.';
+const layer = new Mini($('layerMini'), 'layer-ins');
+$('layerBefore').textContent = JSON.stringify(LAYER_BEFORE);
+$('layerTa').value = 'Our team launched the billing page on Tuesday.\nIt fixed checkout for good.\tDone.\n';
+const layerUpdate = () => layer.render(diffFull(LAYER_BEFORE, $('layerTa').value).B);
+$('layerTa').addEventListener('input', rafSchedule(layerUpdate));
+$('explode').onclick = () => {
+  const st = $('stage');
+  if (!st.classList.contains('exploded')) layer.measure();
+  const on = st.classList.toggle('exploded');
+  layer.frozen = on; // measured rects are only meaningful while the layers are flat
+  $('explode').setAttribute('aria-pressed', on);
+  $('explode').textContent = on ? 'Flatten layers' : 'Explode layers';
+  if (!on) setTimeout(() => layer.measure(), 750);
+};
+[['lyBd', 'no-bd'], ['lyOv', 'no-ov'], ['lyTa', 'no-ta']].forEach(([id, cls]) =>
+  $(id).addEventListener('change', e => $('stage').classList.toggle(cls, !e.target.checked)));
+
+/* ---------- Tokenizer playground ---------- */
+function renderTokens() {
+  const s = $('tokIn').value, toks = tokenize(s), ids = new Map();
+  $('tokOut').innerHTML = toks.map(t => {
+    let v = ids.get(t.t); if (v === undefined) ids.set(t.t, v = ids.size);
+    const word = /^[\p{L}\p{N}\p{M}_]+$/u.test(t.t), ws = isWs(t.t);
+    const units = t.t.length;
+    return `<span class="tok ${word ? 'k-word' : ws ? 'ws' : ''}" title="o = ${t.o}, ${units} UTF-16 unit${units > 1 ? 's' : ''}"><span>${esc(show(t.t))}</span><small>id ${v}</small></span>`;
+  }).join('');
+  const words = toks.filter(t => /^[\p{L}\p{N}\p{M}_]+$/u.test(t.t)).length, ws = toks.filter(t => isWs(t.t)).length;
+  $('tokStats').innerHTML = `<b>${toks.length}</b> tokens · <b>${words}</b> word runs (blue outline) · <b>${ws}</b> whitespace · <b>${toks.length - words - ws}</b> single other characters · <b>${ids.size}</b> distinct ids. Hover a token for its offset.`;
+}
+$('tokIn').addEventListener('input', renderTokens);
+$('tokPresets').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { $('tokIn').value = b.dataset.v; renderTokens(); } });
+
+/* ---------- Op list stepper ---------- */
+// The merge loop from index.html:359–364, unrolled one iteration per step so it can be replayed.
+const OP = { toks: [[], []], del: null, ins: null, steps: [], pos: 0, hover: null };
+function opTokens(s) { return $('opMode').value === 'chars' ? [...s].map(c => ({ t: c })) : tokenize(s); }
+function opFromText() {
+  const tA = opTokens($('opA').value), tB = opTokens($('opB').value);
+  const ids = new Map(), id = t => { let v = ids.get(t.t); if (v === undefined) ids.set(t.t, v = ids.size); return v; };
+  const a = Int32Array.from(tA, id), b = Int32Array.from(tB, id);
+  OP.toks = [tA, tB];
+  OP.del = new Uint8Array(a.length); OP.ins = new Uint8Array(b.length);
+  diffTokens(a, b, OP.del, OP.ins);
+  opTrace();
+}
+function opTrace() {
+  const N = OP.del.length, M = OP.ins.length, steps = [];
+  for (let i = 0, j = 0; (i < N || j < M) && steps.length < 400;) {
+    const s = { i, j };
+    if (i < N && OP.del[i]) { s.line = 0; s.op = ['-', i++]; }
+    else if (j < M && OP.ins[j]) { s.line = 1; s.op = ['+', j++]; }
+    else { s.line = 2; s.op = ['=', i++, j++]; }
+    s.ni = i; s.nj = j;
+    steps.push(s);
+  }
+  OP.steps = steps; OP.pos = 0; OP.hover = null;
+  opDraw();
+}
+const opTok = (side, k) => { const t = OP.toks[side][k]; return t ? `“${esc(show(t.t))}”` : '<i>nothing (past the end)</i>'; };
+const opBad = s => s.op[0] === '=' && !(s.op[1] < OP.del.length && s.op[2] < OP.ins.length && OP.toks[0][s.op[1]].t === OP.toks[1][s.op[2]].t);
+function opDraw() {
+  const N = OP.del.length, M = OP.ins.length, { steps, pos } = OP;
+  const cur = pos ? steps[pos - 1] : null;
+  // Cursor positions now (after the last executed step).
+  const ci = cur ? cur.ni : 0, cj = cur ? cur.nj : 0;
+  // Which token cells the highlighted op touches.
+  const focus = OP.hover != null ? steps[OP.hover] : cur;
+  const hitA = focus && focus.op[0] !== '+' ? focus.op[1] : -1;
+  const hitB = focus ? (focus.op[0] === '+' ? focus.op[1] : focus.op[0] === '=' ? focus.op[2] : -1) : -1;
+  const maxI = Math.max(N, ...steps.map(s => s.ni)), maxJ = Math.max(M, ...steps.map(s => s.nj));
+  const W = Math.max(maxI, maxJ) + 1;
+  const row = (label, cells) => `<tr><th>${label}</th>${cells.join('')}</tr>`;
+  const side = (n, cursor, hit, bits, toks, name, bitName, cls, reach) => {
+    const idx = [], tok = [], bit = [], cr = [];
+    for (let k = 0; k < W; k++) {
+      if (k > Math.max(n, reach)) { idx.push('<td class="void"></td>'); tok.push('<td class="void"></td>'); bit.push('<td class="void"></td>'); cr.push('<td></td>'); continue; }
+      const inR = k < n, c = (k === cursor ? ' cur' : '') + (k === hit ? ' hit' : '');
+      idx.push(`<td class="${inR ? '' : 'past'}${c}">${inR ? k : k === n ? 'end' : ''}</td>`);
+      tok.push(`<td class="${inR ? '' : 'past'}${c}">${inR ? esc(show(toks[k].t)) : ''}</td>`);
+      bit.push(inR ? `<td class="bit ${cls}${bits[k] ? ' one' : ''}${c}" data-side="${cls}" data-k="${k}" title="Click to flip">${bits[k]}</td>` : `<td class="past${c}"></td>`);
+      cr.push(`<td>${k === cursor ? '▲ ' + name : ''}</td>`);
+    }
+    return row(`${name}: index into ${cls === 'd' ? 'old text (A)' : 'new text (B)'}`, idx) + row(cls === 'd' ? 'old token' : 'new token', tok) + row(bitName, bit) + `<tr class="cursor"><th></th>${cr.join('')}</tr>`;
+  };
+  $('opGrid').innerHTML = side(N, ci, hitA, OP.del, OP.toks[0], 'i', 'delA', 'd', maxI) + `<tr class="gap"><td colspan="${W + 1}"></td></tr>` + side(M, cj, hitB, OP.ins, OP.toks[1], 'j', 'insB', 'n', maxJ);
+  const lines = [
+    "if (i &lt; a.length &amp;&amp; delA[i]) ops.push(['-', i++]);",
+    "else if (j &lt; b.length &amp;&amp; insB[j]) ops.push(['+', j++]);",
+    "else ops.push(['=', i++, j++]);",
+  ];
+  $('opCode').style.counterReset = 'cl 360';
+  $('opCode').innerHTML = lines.map((l, n) => `<span class="cl${cur && cur.line === n ? ' on' : ''}">${l}</span>`).join('');
+  const dA = k => k < N ? `delA[${k}] is ${OP.del[k]}` : `i = ${k} is past the end of the old list`;
+  const dB = k => k < M ? `insB[${k}] is ${OP.ins[k]}` : `j = ${k} is past the end of the new list`;
+  let info;
+  if (!cur) info = `Start: <code>i = 0</code>, <code>j = 0</code>. Press <b>Step</b> to run one turn of the loop. There will be ${steps.length} turns in total.`;
+  else if (cur.op[0] === '-') info = `<b>Turn ${pos}.</b> ${dA(cur.i)}, so old token ${cur.i} (${opTok(0, cur.i)}) was <b>deleted</b>. Push <code>['-', ${cur.i}]</code>: the number is a position in the <b>old</b> text, because that token only exists there. Then <code>i</code> moves to ${cur.ni}.`;
+  else if (cur.op[0] === '+') info = `<b>Turn ${pos}.</b> ${dA(cur.i)}, so the first line doesn't fire. ${dB(cur.j)}, so new token ${cur.j} (${opTok(1, cur.j)}) was <b>inserted</b>. Push <code>['+', ${cur.j}]</code>: the number is a position in the <b>new</b> text, because that token only exists there. Then <code>j</code> moves to ${cur.nj}.`;
+  else info = `<b>Turn ${pos}.</b> ${dA(cur.i)} and ${dB(cur.j)}: neither is flagged, so old token ${cur.i} and new token ${cur.j} must be the same <b>kept</b> token. Push <code>['=', ${cur.i}, ${cur.j}]</code>: a position in the old text and one in the new text, because the token is in both. Both cursors move on.` +
+    (opBad(cur) ? ` <b style="color:var(--bad)">But old token ${cur.i} is ${opTok(0, cur.i)} and new token ${cur.j} is ${opTok(1, cur.j)}. They aren't the same!</b>` : '');
+  if (cur && pos === steps.length) info += ` <b>Both cursors are at the end, so the loop stops.</b>`;
+  $('opInfo').innerHTML = info;
+  $('opOps').innerHTML = steps.slice(0, pos).map((s, n) => {
+    const [t, x, y] = s.op;
+    const cls = t === '-' ? 'op-del' : t === '+' ? 'op-ins' : '';
+    const word = t === '+' ? OP.toks[1][x] : OP.toks[0][x];
+    const label = t === '=' ? `['=', ${x}, ${y}]` : `['${t}', ${x}]`;
+    return `<span class="tok ${cls}${n === pos - 1 ? ' last' : ''}${opBad(s) ? ' bad' : ''}" data-n="${n}"><span>${word ? esc(show(word.t)) : '∅'}</span><small>${label}</small></span>`;
+  }).join('') || '<span class="readout">(empty)</span>';
+  const keptA = N - OP.del.reduce((s, v) => s + v, 0), keptB = M - OP.ins.reduce((s, v) => s + v, 0);
+  $('opWarn').textContent = keptA !== keptB ? `These bitmaps keep ${keptA} old token${keptA === 1 ? '' : 's'} but ${keptB} new token${keptB === 1 ? '' : 's'}. A real diff never does that, because a kept token is kept on both sides. Step through and watch the '=' ops go wrong.` : '';
+  $('opBack').disabled = pos === 0;
+  $('opStep').disabled = $('opAll').disabled = pos === steps.length;
+}
+['opA', 'opB'].forEach(id => $(id).addEventListener('input', opFromText));
+$('opMode').addEventListener('change', opFromText);
+$('opStep').onclick = () => { if (OP.pos < OP.steps.length) { OP.pos++; opDraw(); } };
+$('opBack').onclick = () => { if (OP.pos > 0) { OP.pos--; opDraw(); } };
+$('opAll').onclick = () => { OP.pos = OP.steps.length; opDraw(); };
+$('opReset').onclick = () => { OP.pos = 0; opDraw(); };
+$('opOdd').onclick = () => {
+  $('opMode').value = 'chars'; $('opA').value = 'abcdefgh'; $('opB').value = 'stuvwxyz';
+  OP.toks = [opTokens('abcdefgh'), opTokens('stuvwxyz')];
+  OP.del = Uint8Array.from([0, 0, 1, 1, 1, 1, 1, 1]); OP.ins = Uint8Array.from([1, 1, 1, 0, 0, 0, 0, 1]);
+  opTrace();
+};
+$('opGrid').addEventListener('click', e => {
+  const c = e.target.closest('td.bit'); if (!c) return;
+  const arr = c.dataset.side === 'd' ? OP.del : OP.ins, k = +c.dataset.k;
+  arr[k] ^= 1;
+  opTrace();
+});
+$('opOps').addEventListener('mouseover', e => { const t = e.target.closest('.tok[data-n]'); const n = t ? +t.dataset.n : null; if (n !== OP.hover) { OP.hover = n; opDraw(); } });
+$('opOps').addEventListener('mouseleave', () => { OP.hover = null; opDraw(); });
+
+/* ---------- Edit graph explorer ---------- */
+// bisect() from index.html with recording added: identical logic on the full range [0,N) x [0,M).
+function bisectTrace(a, b) {
+  const N = a.length, M = b.length;
+  const maxD = Math.ceil((N + M) / 2), off = maxD, len = 2 * maxD;
+  const v1 = new Int32Array(len + 2).fill(-1), v2 = new Int32Array(len + 2).fill(-1);
+  v1[off + 1] = 0; v2[off + 1] = 0;
+  const delta = N - M, front = (delta & 1) !== 0;
+  let k1s = 0, k1e = 0, k2s = 0, k2e = 0;
+  const ev = [];
+  for (let d = 0; d < maxD; d++) {
+    for (let k1 = -d + k1s; k1 <= d - k1e; k1 += 2) {
+      const ko = off + k1;
+      const down = (k1 === -d || (k1 !== d && v1[ko - 1] < v1[ko + 1]));
+      let x1 = down ? v1[ko + 1] : v1[ko - 1] + 1;
+      let y1 = x1 - k1;
+      const sx = x1, sy = y1;
+      while (x1 < N && y1 < M && a[x1] === b[y1]) { x1++; y1++; }
+      v1[ko] = x1;
+      ev.push({ dir: 'f', d, k: k1, prev: d ? (down ? [sx, sy - 1] : [sx - 1, sy]) : null, start: [sx, sy], end: [x1, y1] });
+      if (x1 > N) k1e += 2;
+      else if (y1 > M) k1s += 2;
+      else if (front) {
+        const k2o = off + delta - k1;
+        if (k2o >= 0 && k2o < len && v2[k2o] !== -1 && x1 >= N - v2[k2o]) return { ev, meet: [x1, y1], d, by: 'forward', front, delta };
+      }
+    }
+    for (let k2 = -d + k2s; k2 <= d - k2e; k2 += 2) {
+      const ko = off + k2;
+      const down = (k2 === -d || (k2 !== d && v2[ko - 1] < v2[ko + 1]));
+      let x2 = down ? v2[ko + 1] : v2[ko - 1] + 1;
+      let y2 = x2 - k2;
+      const sx = x2, sy = y2;
+      while (x2 < N && y2 < M && a[N - 1 - x2] === b[M - 1 - y2]) { x2++; y2++; }
+      v2[ko] = x2;
+      const F = p => [N - p[0], M - p[1]];
+      ev.push({ dir: 'r', d, k: k2, prev: d ? F(down ? [sx, sy - 1] : [sx - 1, sy]) : null, start: F([sx, sy]), end: F([x2, y2]) });
+      if (x2 > N) k2e += 2;
+      else if (y2 > M) k2s += 2;
+      else if (!front) {
+        const k1o = off + delta - k2;
+        if (k1o >= 0 && k1o < len && v1[k1o] !== -1) {
+          const x1 = v1[k1o], y1 = off + x1 - k1o;
+          if (x1 >= N - x2) return { ev, meet: [x1, y1], d, by: 'reverse', front, delta };
+        }
+      }
+    }
+  }
+  return { ev, meet: null, d: maxD - 1, front, delta };
+}
+let G = null;
+function graphSetup() {
+  const mode = $('gMode').value;
+  const split = s => mode === 'chars' ? [...s] : tokenize(s).map(t => t.t);
+  let a = split($('gA').value), b = split($('gB').value), warn = '';
+  if (a.length > 16 || b.length > 16) { a = a.slice(0, 16); b = b.slice(0, 16); warn = ' Inputs were cut to 16 tokens to keep the grid readable.'; }
+  if (!a.length || !b.length) { G = { a, b, empty: true }; $('gSvg').innerHTML = ''; $('gTable').innerHTML = ''; $('gInfo').textContent = 'Give both sides at least one token. (With one side empty, rec() never calls bisect: everything is a pure insert or delete.)'; return; }
+  const tr = bisectTrace(a, b);
+  const delA = new Uint8Array(a.length), insB = new Uint8Array(b.length);
+  diffTokens(a, b, delA, insB);
+  const path = [[0, 0]];
+  for (let i = 0, j = 0; i < a.length || j < b.length;) {
+    if (i < a.length && delA[i]) i++; else if (j < b.length && insB[j]) j++; else { i++; j++; }
+    path.push([i, j]);
+  }
+  const dist = delA.reduce((s, v) => s + v, 0) + insB.reduce((s, v) => s + v, 0);
+  G = { a, b, tr, path, dist, warn };
+  $('gD').max = tr.d; if (+$('gD').value > tr.d) $('gD').value = tr.d;
+  graphDraw();
+}
+function graphDraw() {
+  if (!G || G.empty) return;
+  const { a, b, tr, path } = G, N = a.length, M = b.length, d = +$('gD').value;
+  $('gDv').textContent = d;
+  const cs = Math.max(26, Math.min(46, Math.floor(520 / Math.max(N, M)))), pad = 34;
+  const W = pad + N * cs + 14, H = pad + M * cs + 14;
+  const X = x => pad + x * cs, Y = y => pad + y * cs;
+  const lab = t => esc(t === ' ' ? '␣' : t === '\n' ? '↵' : t);
+  let s = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Edit graph">`;
+  for (let x = 0; x <= N; x++) s += `<line x1="${X(x)}" y1="${Y(0)}" x2="${X(x)}" y2="${Y(M)}" stroke="var(--line)"/>`;
+  for (let y = 0; y <= M; y++) s += `<line x1="${X(0)}" y1="${Y(y)}" x2="${X(N)}" y2="${Y(y)}" stroke="var(--line)"/>`;
+  for (let x = 0; x < N; x++) for (let y = 0; y < M; y++) if (a[x] === b[y])
+    s += `<line x1="${X(x)}" y1="${Y(y)}" x2="${X(x + 1)}" y2="${Y(y + 1)}" stroke="var(--muted)" stroke-dasharray="3 3"/>`;
+  a.forEach((t, x) => s += `<text x="${X(x + .5)}" y="${pad - 12}" text-anchor="middle" font-size="13">${lab(t)}</text>`);
+  b.forEach((t, y) => s += `<text x="${pad - 12}" y="${Y(y + .5) + 4}" text-anchor="middle" font-size="13">${lab(t)}</text>`);
+  if ($('gPath').checked) s += `<polyline points="${path.map(([x, y]) => X(x) + ',' + Y(y)).join(' ')}" fill="none" stroke="var(--path)" stroke-width="6" stroke-linejoin="round" stroke-linecap="round" opacity=".55"/>`;
+  const inG = p => p && p[0] >= 0 && p[1] >= 0 && p[0] <= N && p[1] <= M;
+  const evs = tr.ev.filter(e => e.d <= d);
+  for (const e of evs) {
+    const col = e.dir === 'f' ? 'var(--accent)' : 'var(--rev)', cur = e.d === d;
+    if (inG(e.prev) && inG(e.start)) s += `<line x1="${X(e.prev[0])}" y1="${Y(e.prev[1])}" x2="${X(e.start[0])}" y2="${Y(e.start[1])}" stroke="${col}" stroke-width="${cur ? 2.5 : 1.5}" opacity="${cur ? 1 : .55}"/>`;
+    if (inG(e.start) && inG(e.end) && (e.start[0] !== e.end[0])) s += `<line x1="${X(e.start[0])}" y1="${Y(e.start[1])}" x2="${X(e.end[0])}" y2="${Y(e.end[1])}" stroke="${col}" stroke-width="${cur ? 4 : 3}" opacity="${cur ? 1 : .55}" stroke-linecap="round"/>`;
+    if (inG(e.end)) s += `<circle cx="${X(e.end[0])}" cy="${Y(e.end[1])}" r="${cur ? 4.5 : 3}" fill="${col}" opacity="${cur ? 1 : .7}"/>`;
+  }
+  const done = tr.meet && d === tr.d;
+  if (done) s += `<circle cx="${X(tr.meet[0])}" cy="${Y(tr.meet[1])}" r="10" fill="none" stroke="var(--ink)" stroke-width="2"/>`;
+  s += `<circle cx="${X(0)}" cy="${Y(0)}" r="3" fill="var(--ink)"/><circle cx="${X(N)}" cy="${Y(M)}" r="3" fill="var(--ink)"/>`;
+  $('gSvg').innerHTML = s + '</svg>';
+  const parity = tr.front ? `delta = N − M = ${tr.delta} is odd, so the forward pass checks for overlap` : `delta = N − M = ${tr.delta} is even, so the reverse pass checks for overlap`;
+  $('gInfo').innerHTML = `N = <b>${N}</b>, M = <b>${M}</b>. Edit distance = <b>${G.dist}</b>. ${parity}. ` +
+    (done ? `At d = ${d} the ${tr.by} pass finds the middle snake; bisect returns the split point <b>(${tr.meet[0]}, ${tr.meet[1]})</b> (ring). rec() would now solve the two rectangles on either side of it.` :
+      `Move the slider to d = ${tr.d} to reach the meeting point.`) + G.warn;
+  const rows = { f: {}, r: {} };
+  for (const e of evs) if (e.d === d) rows[e.dir][e.k] = e.dir === 'f' ? e.end[0] : N - e.end[0];
+  const ks = []; for (let k = -d; k <= d; k += 2) ks.push(k);
+  const cell = (o, k) => k in o ? o[k] : '·';
+  $('gTable').innerHTML = `<table class="vtable"><tr><th>k</th>${ks.map(k => `<th>${k}</th>`).join('')}</tr>` +
+    `<tr><th class="f">v1 (x)</th>${ks.map(k => `<td class="f">${cell(rows.f, k)}</td>`).join('')}</tr>` +
+    `<tr><th class="r">v2 (x from end)</th>${ks.map(k => `<td class="r">${cell(rows.r, k)}</td>`).join('')}</tr></table>` +
+    `<p class="readout" style="margin:6px 0 0">Values written at this d. A “·” means the diagonal was skipped (pruned by k1s/k1e or k2s/k2e) or the pass ended early. Values past N mean the path ran off the edge.</p>`;
+}
+['gA', 'gB'].forEach(id => $(id).addEventListener('input', graphSetup));
+$('gMode').addEventListener('change', () => {
+  if ($('gMode').value === 'words' && $('gA').value === 'ABCABBA') { $('gA').value = 'the cat sat on the mat'; $('gB').value = 'a cat sat on a mat'; }
+  if ($('gMode').value === 'chars' && $('gA').value === 'the cat sat on the mat') { $('gA').value = 'ABCABBA'; $('gB').value = 'CBABAC'; }
+  graphSetup();
+});
+$('gD').addEventListener('input', graphDraw);
+$('gPath').addEventListener('change', graphDraw);
+let playT = null;
+$('gPlay').onclick = () => {
+  if (playT) { clearInterval(playT); playT = null; $('gPlay').textContent = 'Play'; return; }
+  $('gD').value = 0; graphDraw(); $('gPlay').textContent = 'Pause';
+  playT = setInterval(() => {
+    const v = +$('gD').value;
+    if (v >= +$('gD').max) { clearInterval(playT); playT = null; $('gPlay').textContent = 'Play'; return; }
+    $('gD').value = v + 1; graphDraw();
+  }, 900);
+};
+
+/* ---------- Diff lab ---------- */
+const EXAMPLES = [
+  ['I think the cat sat on the mat.', 'I know a dog sat on a rug.'],
+  ['We shipped the new billing page on Monday and it broke checkout.', 'We launched the redesigned billing page on Tuesday, and it fixed checkout.'],
+  ['Hello world.', 'Hello, world!'],
+  ['The first paragraph stays the same\nbut this line changes a lot.\nAnd so does this one.', 'The first paragraph stays the same\nbut this sentence moved around.\nAnd so did this one.'],
+];
+const labL = new Mini($('labL'), 'lab-del'), labR = new Mini($('labR'), 'lab-ins');
+function labUpdate() {
+  const A = $('labTaL').value, B = $('labTaR').value;
+  const r = diffFull(A, B, $('labClean').checked);
+  labL.render(r.A); labR.render(r.B);
+  const same = A === B;
+  $('labStats').innerHTML = same ? (A ? '<b>Identical</b>' : '') : (r.wordsDel || r.wordsIns)
+    ? `Header would show: <b style="color:var(--bad)">−${r.wordsDel}</b> / <b style="color:var(--good)">+${r.wordsIns}</b> words · ${r.tA.length} + ${r.tB.length} tokens · ${r.ids.size} distinct ids`
+    : 'Header would show: <b>Whitespace changes only</b>';
+  const tokOf = ([t, i, j]) => t === '+' ? r.tB[i].t : r.tA[i].t;
+  const chip = (op, cls) => `<span class="tok ${cls}"><span>${esc(show(tokOf(op)))}</span></span>`;
+  // Segments of the raw (pre-cleanup) ops, exactly as absorbSmallEqualities groups them.
+  const cleaned = diffFull(A, B, true).ops, segs = [];
+  r.raw.forEach((op, n) => {
+    const eq = op[0] === '=';
+    let s = segs[segs.length - 1];
+    if (!s || s.eq !== eq) segs.push(s = { eq, ops: [], a: 0, b: 0, n0: n });
+    s.ops.push(op);
+    if (op[0] === '+') s.b += r.tB[op[1]].t.length; else s.a += r.tA[op[1]].t.length;
+  });
+  $('labSegs').innerHTML = segs.map(s => {
+    const absorbed = s.eq && cleaned[s.n0][0] === '~';
+    const cls = s.eq ? (absorbed ? 'seg absorbed' : 'seg') : 'seg chg';
+    const body = s.ops.map(op => chip(op, op[0] === '-' ? 'op-del' : op[0] === '+' ? 'op-ins' : '')).join('');
+    const lbl = s.eq ? `= a:${s.a}${absorbed ? ' · absorbed' : ''}` : `− a:${s.a}  + b:${s.b}`;
+    return `<div class="${cls}"><div class="toks">${body}</div><em>${lbl}</em></div>`;
+  }).join('') || '<span class="readout">Both sides are empty.</span>';
+  $('labOps').innerHTML = r.ops.map(op => chip(op, { '-': 'op-del', '+': 'op-ins', '~': 'op-abs', '=': '' }[op[0]])).join('');
+  const rl = (m, name) => `<div><b>${name}</b> (${m.ranges.length} range${m.ranges.length === 1 ? '' : 's'})<br>` +
+    (m.ranges.map(([li, s, e, t]) => `line ${li + 1}: [${s}, ${e}) ${esc(JSON.stringify(t))}`).join('<br>') || 'none') + '</div>';
+  $('labRanges').innerHTML = rl(labL, 'del (Before)') + rl(labR, 'ins (After)');
+}
+const labSchedule = rafSchedule(labUpdate);
+$('labTaL').addEventListener('input', labSchedule);
+$('labTaR').addEventListener('input', labSchedule);
+$('labClean').addEventListener('change', labUpdate);
+$('labWs').addEventListener('change', e => $('lab').classList.toggle('hide-ws', !e.target.checked));
+document.querySelectorAll('[data-ex]').forEach(b => b.onclick = () => { const [x, y] = EXAMPLES[+b.dataset.ex]; $('labTaL').value = x; $('labTaR').value = y; labUpdate(); });
+$('labTaL').value = EXAMPLES[0][0]; $('labTaR').value = EXAMPLES[0][1];
+
+/* ---------- Measuring demo ---------- */
+const meas = new Mini($('measMini'), null, { debug: true });
+$('measTa').value = 'A long line keeps going until it wraps onto the next visual row, and the ↵ marker follows the last row.\n\nNBSP: here, ZWSP:​here,\ttab.';
+const measUpdate = () => { meas.render(lineInfo($('measTa').value, new Uint8Array($('measTa').value.length + 1))); measCount(); };
+const measCount = () => { $('measN').textContent = meas.renders; $('measM').textContent = meas.markers; };
+$('measTa').addEventListener('input', rafSchedule(measUpdate));
+$('measDbg').addEventListener('change', e => { meas.debug = e.target.checked; meas.measure(); measCount(); });
+let lastW = 0;
+new ResizeObserver(() => {
+  const w = meas.bd.clientWidth;
+  if (w !== lastW) { lastW = w; meas.measure(); measCount(); }
+}).observe($('measBox'));
+
+/* ---------- Invisible inspector ---------- */
+const INS = [[0x00A0, 'NBSP'], [0x200B, 'ZWSP'], [0x200D, 'ZWJ'], [0xFEFF, 'BOM'], [0x202E, 'RLO'], [0x00AD, 'SHY'], [0x2009, 'THINSP'], [0xFE0F, 'VS16'], [0xE0041, 'TAG'], [0x0007, 'BEL'], [0x09, 'Tab']];
+$('invBtns').innerHTML = INS.map(([cp, n]) => `<button data-cp="${cp}">+ ${n}</button>`).join('');
+$('invBtns').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const ta = $('invIn'), ch = String.fromCodePoint(+b.dataset.cp), p = ta.selectionStart ?? ta.value.length;
+  ta.value = ta.value.slice(0, p) + ch + ta.value.slice(ta.selectionEnd ?? p);
+  ta.focus(); ta.setSelectionRange(p + ch.length, p + ch.length); renderInv();
+});
+function renderInv() {
+  const s = $('invIn').value; let i = 0, rows = '', n = 0;
+  for (const ch of s) {
+    const cp = ch.codePointAt(0), c = classify(cp);
+    if (c || ch === '\t') {
+      n++;
+      rows += `<tr><td class="mono">${i}</td><td class="mono">${hex(cp)}</td><td class="mono">${ch.length}</td>` +
+        `<td>${c ? `<span class="kind ${c.kind}">${c.kind}</span>` : '<span class="kind none">tab marker</span>'}</td>` +
+        `<td class="mono">${c ? label(cp) : '→'}</td><td>${c ? esc(c.name) : 'CHARACTER TABULATION (gets an arrow marker, not a chip)'}</td></tr>`;
+    }
+    i += ch.length;
+  }
+  $('invOut').innerHTML = rows || '<tr><td colspan="6" style="color:var(--muted)">Nothing flagged. Use the buttons to insert something invisible.</td></tr>';
+  $('invSum').textContent = `${[...s].length} code points, ${s.length} UTF-16 units, ${n} flagged.`;
+}
+$('invIn').value = 'Looks normal, but​ isn’t.﻿';
+$('invIn').addEventListener('input', renderInv);
+
+/* ---------- rAF demo ---------- */
+let rIn = 0, rUp = 0, rPend = false;
+const rShow = () => { $('rafIn').textContent = rIn; $('rafUp').textContent = rUp; };
+$('rafTa').addEventListener('input', () => {
+  rIn++; rShow();
+  if (rPend) return; rPend = true;
+  requestAnimationFrame(() => { rPend = false; rUp++; rShow(); });
+});
+$('rafBurst').onclick = () => { for (let k = 0; k < 50; k++) $('rafTa').dispatchEvent(new Event('input')); };
+$('rafReset').onclick = () => { rIn = rUp = 0; rShow(); };
+
+/* ---------- Quizzes ---------- */
+const Q = {
+  height: { q: 'In the editor sandwich, which element determines how tall the editor box is?', o: ['The textarea, which grows as you type', 'The backdrop, the only layer in normal flow', 'The overlay, sized from its markers', 'JavaScript sets the height after each update'], a: 1, why: 'The textarea and overlay are both <code>position: absolute; inset: 0</code>, so they fill whatever space the backdrop creates. Adding a line adds a <code>div</code> to the backdrop, and everything else stretches to match.' },
+  tokcount: { q: 'How many tokens does <code>don\'t  stop</code> (two spaces) produce?', o: ['2', '4', '6', '11'], a: 2, why: '<code>don</code>, <code>\'</code>, <code>t</code>, <code>␣</code>, <code>␣</code>, <code>stop</code>. The apostrophe isn\'t a letter so it splits the word, and each space is its own token.' },
+  'nbsp-ws': { q: 'A no-break space (U+00A0) replaces an ordinary space. How does it count in the header\'s word totals?', o: ['As one changed word', 'Not at all: it matches \\s, so isWs() treats it as whitespace', 'As two words, because it is two bytes', 'It is ignored by the tokenizer entirely'], a: 1, why: 'JavaScript\'s <code>\\s</code> includes U+00A0, so the NBSP becomes a whitespace token and <code>isWs</code> excludes it from counts. The header would say “Whitespace changes only”, while the overlay flags it with an orange NBSP label so you can still find it.' },
+  intern: { q: 'Why does computeDiff turn tokens into integers before diffing?', o: ['To use less memory when saving to localStorage', 'So the hot loops compare one number instead of two strings', 'Because typed arrays can\'t hold strings and the Highlight API needs numbers', 'To sort tokens alphabetically'], a: 1, why: 'The snake loops run <code>a[x] === b[y]</code> constantly. An integer comparison in an <code>Int32Array</code> is one operation; string comparison has to look at the characters. Interning pays that cost once per token.' },
+  moves: { q: 'In the edit graph, what does a step to the right from (x, y) to (x+1, y) mean?', o: ['Token a[x] is kept', 'Token b[y] is inserted', 'Token a[x] is deleted', 'Tokens a[x] and b[y] swap places'], a: 2, why: 'Moving right consumes one token of the old text without consuming any of the new: a deletion. Down is an insertion, diagonal (only where tokens are equal) keeps the token for free.' },
+  'bisect-why': { q: 'Why does bisect search from both ends and stop at the middle snake?', o: ['It is twice as fast at finding the edit distance', 'So it never needs to store V for every d to rebuild the path, keeping memory linear', 'Because the reverse pass is needed to handle deletions', 'So the result reads left to right'], a: 1, why: 'Plain Myers must keep a V per d (O(d²) memory) to backtrack. Bisection only needs one split point on an optimal path, then recurses on two smaller rectangles, discarding the arrays each time.' },
+  deadline: { q: 'Two huge, very different texts are pasted. 500 ms pass during the diff. What happens?', o: ['The page freezes until the full diff finishes', 'The diff aborts and shows nothing', 'Remaining subproblems are marked wholly changed: still correct, just less minimal', 'It switches to a line-by-line diff'], a: 2, why: 'After the deadline, <code>rec</code> stops calling <code>bisect</code> and uses <code>all()</code> on each unresolved range. Every token is still accounted for; the diff just reports some larger changed blocks than strictly necessary.' },
+  oporder: { q: 'Old tokens <code>[x, y, z]</code>, new tokens <code>[x, p, q, z]</code>. The bitmaps are <code>delA = [0,1,0]</code>, <code>insB = [0,1,1,0]</code>. What op sequence does the merge loop produce? (<code>=</code> keep, <code>−</code> delete, <code>+</code> insert)', o: ['= + − + =', '= − + + =', '= + + − =', '= = + + ='], a: 1, why: 'Deletions win first at each step, so <code>y</code> is emitted as <code>−</code>, then both insertions, then the shared <code>z</code>. Inside any change block, deletions always precede insertions.' },
+  absorb: { q: 'In “I think the cat <b>sat on</b> the mat” → “I know a dog <b>sat on</b> a rug”, why is the equality <code>" sat on "</code> not absorbed?', o: ['It contains a newline', 'At 8 characters it is longer than the larger side of its neighbouring changes (3 characters)', 'Equalities containing words are never absorbed', 'Cleanup only runs on the first line'], a: 1, why: 'The rule is <code>q.a ≤ max(p.a, p.b)</code> and <code>q.a ≤ max(n.a, n.b)</code>. The changes on each side are cat/dog and the/a, at most 3 characters, so 8 is too long. The single spaces between changed words pass the test and get absorbed.' },
+  newline: { q: 'Two adjacent lines each have one word changed, and the only thing between the edits is an unchanged <code>\\n</code>. Can cleanup merge the two edits into one?', o: ['Yes, a single character is always short enough', 'No, an equal segment containing a newline is never absorbed', 'Only if both lines are flagged', 'Only when whitespace display is off'], a: 1, why: '<code>q.nl</code> is set for any equal segment containing a <code>\\n</code> token, and the loop skips those. Changes stay within their paragraphs.' },
+  count: { q: '“Hello world.” becomes “Hello, world!”. What does the header show?', o: ['−0 / +0 words (Whitespace changes only)', '−1 / +1 words', '−1 / +2 words', '−2 / +2 words'], a: 2, why: 'Ops: <code>= Hello</code>, <code>+ ,</code>, <code>= ␣</code>, <code>= world</code>, <code>− .</code>, <code>+ !</code>. Punctuation tokens aren\'t whitespace, so they count: one deleted, two inserted. Try it with the “Spelling only” example in the lab.' },
+  'tilde-count': { q: 'An absorbed equality (op <code>~</code>) contains the word “the”. What happens to it?', o: ['Highlighted on both sides and counted as −1 / +1', 'Highlighted on both sides, not counted', 'Highlighted on the left only', 'Neither highlighted nor counted'], a: 1, why: 'The marking loop fills marks for <code>~</code> on both sides, but the counters only increment for <code>t === \'-\'</code> and <code>t === \'+\'</code>.' },
+  onetext: { q: 'Why does each backdrop line contain exactly one text node and no spans?', o: ['Spans are slower to parse', 'So the layout can\'t drift from the textarea, and a mark index maps directly to a Range offset in that node', 'The Highlight API refuses ranges inside spans', 'To support right-to-left text'], a: 1, why: 'The backdrop has to wrap exactly like the textarea, so it carries nothing but the text. And with one text node per line, character <code>i</code> of the line is offset <code>i</code> of the node: <code>r.setStart(node, s)</code> needs no tree walking.' },
+  chlen: { q: 'In renderOverlay, why does the loop advance with <code>i += ch.length</code> instead of <code>i++</code>?', o: ['for…of yields code points, and astral characters are 2 UTF-16 units, the unit Range offsets use', 'Tabs are 4 characters wide', 'To skip every other character for speed', 'Because newlines are two characters on Windows'], a: 0, why: 'A string iterator steps by code point. An emoji or TAG character arrives as one <code>ch</code> with <code>length</code> 2. <code>Range.setStart</code> counts UTF-16 units, so the offset must grow by 2 or every later marker lands one character off.' },
+  resize: { q: 'The window gets narrower and lines re-wrap. What does the tool recompute?', o: ['The whole diff', 'Backdrop and highlights', 'Only the overlay markers', 'Nothing; CSS handles everything'], a: 2, why: 'Highlights are Ranges on text nodes, so the browser repaints them in their new places on its own. Markers are absolutely positioned at measured pixels, so they go stale. The ResizeObserver calls only <code>renderOverlay</code>, and only when the width changed.' },
+  classify: { q: 'Which pair is classified correctly?', o: ['U+00A0 → zero, U+200B → space', 'U+00A0 → space, U+200B → zero', 'U+00A0 → ctrl, U+200B → zero', 'Both → space'], a: 1, why: 'NBSP is in <code>WIDE_SPACES</code>, so it\'s kind <code>space</code> (orange box). ZWSP has a name in <code>NAMES</code> but isn\'t wide, so it falls through to kind <code>zero</code> (pink bar).' },
+  hidews: { q: 'With “Show whitespace” unchecked, which markers are still visible?', o: ['None', 'Only invisible-character labels', 'Invisible-character labels and changed newline markers', 'Everything except tabs'], a: 2, why: 'The rule is <code>.hide-ws .m.sp, .hide-ws .m.tab, .hide-ws .m.nl:not(.d) { display: none }</code>. Newlines that are part of a change (<code>.d</code>) and all <code>k-*</code> markers stay, because hiding them would hide real differences.' },
+  raf: { q: 'A paste fires 30 input events before the next frame. How many times does update() run?', o: ['30', '15', '1', '0 until you stop typing'], a: 2, why: 'The first event sets <code>pending</code> and requests a frame. The other 29 see <code>pending</code> and return. The frame runs <code>update()</code> once and clears the flag.' },
+  swap: { q: 'Why do the Swap and Clear handlers call update() directly?', o: ['To skip the requestAnimationFrame delay', 'Setting textarea.value from script doesn\'t fire an input event', 'Because ResizeObserver doesn\'t fire for them', 'To save to localStorage first'], a: 1, why: 'Only user edits fire <code>input</code>. Programmatic <code>.value =</code> changes are silent, so without the explicit call the panes would show stale highlights.' },
+};
+const EXAM = [
+  { q: 'You type one character. Put these in the order update() runs them.', o: ['diff → highlights → backdrop → overlay', 'backdrop → diff → overlay → highlights', 'diff → backdrop → highlights → overlay', 'overlay → diff → backdrop → highlights'], a: 2, why: 'Highlights need the backdrop\'s new text nodes to attach Ranges to, and the overlay measures positions in that rebuilt backdrop. So: <code>computeDiff</code>, <code>renderBackdrop</code>, <code>applyHighlights</code>, <code>renderOverlay</code>.' },
+  { q: '“a  b” (two spaces) becomes “a b”. What does the header say, and what is highlighted?', o: ['−1 / +0 words, nothing highlighted', 'Whitespace changes only; one space on the left is highlighted', 'Identical', '−1 / +1 words; both spaces highlighted'], a: 1, why: 'Each space is its own token, so Myers deletes exactly one. It\'s whitespace, so neither counter moves, and the texts differ, so the header says “Whitespace changes only”.' },
+  { q: '“one\\ntwo” becomes “one two”. Which lines get a gutter stripe on the left?', o: ['None, because no word changed', 'Line 1 only, because its newline position is marked', 'Line 2 only', 'Both lines'], a: 1, why: 'The <code>\\n</code> token is deleted, which sets the mark at index 3. lineInfo checks <code>c &lt;= o + l.length</code> for line 1, which includes index 3. Line 2 (“two”) has no marks. Its ↵ marker is also coloured.' },
+  { q: 'What is the extra +1 slot in <code>new Uint8Array(text.length + 1)</code> for?', o: ['A null terminator for the Highlight API', 'So reading the position after the last line\'s end is in bounds and always 0', 'To mark whether the text ends with a newline', 'It stores the word count'], a: 1, why: 'Both lineInfo and the overlay read <code>mark[base + line.length]</code>, “the newline after this line”. For the last line there is no newline, and that index is <code>text.length</code>. The spare slot makes the read safe and always 0.' },
+  { q: 'bisect returns <code>[0, 0]</code> for some subproblem. What does rec do?', o: ['Recurse again, which eventually succeeds', 'Mark the whole subproblem as changed with all()', 'Throw an error', 'Swap a and b and retry'], a: 1, why: 'Splitting at a corner would produce the same problem again and loop forever. Line 259 treats a corner split like a timeout and calls <code>all()</code>.' },
+  { q: 'Which change makes the backdrop and textarea wrap differently, breaking the alignment?', o: ['Changing the textarea\'s caret-color', 'Giving only the textarea letter-spacing: 1px', 'Adding a box-shadow to the editor', 'Changing the ::highlight colour'], a: 1, why: 'Letter-spacing changes glyph advance widths, so lines break at different points and every highlight and marker drifts. Colours and shadows don\'t affect layout. That\'s why the shared CSS rule pins <code>letter-spacing: 0</code> on both.' },
+  { q: 'A string contains U+E0041 (TAG LATIN CAPITAL LETTER A) at UTF-16 offset 5. A chip click calls <code>setSelectionRange(5, ?)</code>. What is the end?', o: ['6', '7', '5', '10'], a: 1, why: 'The handler uses <code>off + String.fromCodePoint(cp).length</code>. A tag character is astral (above U+FFFF), a surrogate pair of length 2, so the end is 7.' },
+  { q: 'Why is ResizeObserver\'s callback guarded by a width comparison?', o: ['ResizeObserver fires twice per resize', 'Only width changes wrapping; the editor\'s height changes on every new line and would cause pointless re-measuring', 'To avoid an infinite loop with the Highlight API', 'Because clientHeight is expensive'], a: 1, why: 'The observer watches <code>&lt;main&gt;</code>, whose height grows as text is added. Re-measuring then is wasted work, since <code>update()</code> already re-rendered the overlays. Marker positions only go stale when wrapping changes, and that needs a width change.' },
+];
+const L = 'ABCD';
+function mountQuiz(el, d, onAnswer) {
+  el.innerHTML = `<div class="qtag">${el.dataset.tag || 'Quick check'}</div><div class="qtext">${d.q}</div><div class="opts">${d.o.map((o, i) => `<button data-i="${i}"><span class="letter">${L[i]}</span><span>${o}</span></button>`).join('')}</div>`;
+  el.querySelector('.opts').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b || b.disabled) return;
+    const i = +b.dataset.i, ok = i === d.a;
+    el.querySelectorAll('.opts button').forEach((x, k) => { x.disabled = true; if (k === d.a) x.classList.add('right'); else if (k === i) x.classList.add('wrong'); });
+    const why = document.createElement('div'); why.className = 'why';
+    why.innerHTML = `<b class="${ok ? 'ok' : 'no'}">${ok ? 'Right.' : 'Not quite.'}</b> ${d.why}`;
+    el.appendChild(why);
+    onAnswer && onAnswer(ok);
+  });
+}
+document.querySelectorAll('.quiz[data-q]').forEach(el => mountQuiz(el, Q[el.dataset.q]));
+let exAns = 0, exOk = 0;
+function mountExam() {
+  exAns = exOk = 0;
+  $('examQs').innerHTML = EXAM.map((_, i) => `<div class="quiz" data-tag="Question ${i + 1} of ${EXAM.length}"></div>`).join('');
+  [...$('examQs').children].forEach((el, i) => mountQuiz(el, EXAM[i], ok => {
+    exAns++; if (ok) exOk++;
+    $('examN').textContent = `${exOk} / ${EXAM.length}`;
+    $('examMsg').textContent = exAns < EXAM.length ? `${EXAM.length - exAns} to go.` :
+      exOk === EXAM.length ? 'All correct. You could have written this file.' :
+      exOk >= 6 ? 'Solid. Re-read the explanations on the ones you missed.' : 'Worth another pass through the sections above, then try again.';
+  }));
+  $('examN').textContent = `0 / ${EXAM.length}`; $('examMsg').textContent = `Answer all ${EXAM.length} to see your score.`;
+}
+$('examReset').onclick = mountExam;
+
+/* ---------- TOC highlighting ---------- */
+const links = [...document.querySelectorAll('#toc a')];
+const io = new IntersectionObserver(es => {
+  es.forEach(e => { if (e.isIntersecting) links.forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + e.target.id)); });
+}, { rootMargin: '-20% 0px -70% 0px' });
+document.querySelectorAll('main section').forEach(s => io.observe(s));
+
+/* ---------- Boot ---------- */
+function bootAll() { layerUpdate(); renderTokens(); opFromText(); graphSetup(); labUpdate(); measUpdate(); renderInv(); }
+mountExam();
+bootAll();
+// Web fonts change glyph widths, so re-measure markers once they have loaded.
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { layer.measure(); labL.measure(); labR.measure(); meas.measure(); measCount(); });
+let rw = 0;
+new ResizeObserver(() => { const w = document.querySelector('main').clientWidth; if (w !== rw) { rw = w; if (!layer.frozen) layer.measure(); labL.measure(); labR.measure(); } }).observe(document.querySelector('main'));
+})();
+</script>

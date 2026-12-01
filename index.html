@@ -1,0 +1,546 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Text Compare</title>
+<style>
+  :root {
+    --bg: #f6f6f4;
+    --panel: #ffffff;
+    --border: #dcdcd8;
+    --text: #1d1d1b;
+    --muted: #8a8a85;
+    --del-line: #fdeceb;
+    --del-tok: #f4a6a1;
+    --ins-line: #e4f5e9;
+    --ins-tok: #92d8a8;
+    --ws: #b4b4ae;
+    --nbsp: #d97706;
+    --zero: #db2777;
+    --caret: #1d1d1b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161615;
+      --panel: #1f1f1e;
+      --border: #3a3a37;
+      --text: #e8e8e4;
+      --muted: #85857f;
+      --del-line: #3a2221;
+      --del-tok: #7d3530;
+      --ins-line: #1d3324;
+      --ins-tok: #2f6b41;
+      --ws: #5c5c57;
+      --nbsp: #f59e0b;
+      --zero: #f472b6;
+      --caret: #e8e8e4;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.4 system-ui, -apple-system, sans-serif;
+  }
+  header {
+    position: sticky; top: 0; z-index: 10;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px;
+    padding: 10px 16px;
+    background: var(--bg);
+    border-bottom: 1px solid var(--border);
+  }
+  header h1 { font-size: 15px; margin: 0; font-weight: 600; }
+  header .stats { color: var(--muted); font-variant-numeric: tabular-nums; }
+  header .stats .del { color: #c0392b; }
+  header .stats .ins { color: #1e8449; }
+  header .spacer { flex: 1; }
+  header label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; }
+  button {
+    font: inherit; color: var(--text);
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 6px; padding: 4px 10px; cursor: pointer;
+  }
+  button:hover { border-color: var(--muted); }
+
+  main {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 12px;
+    padding: 12px 16px 40px;
+  }
+  @media (max-width: 800px) { main { grid-template-columns: 1fr; } }
+
+  .panel { min-width: 0; }
+  .panel-head {
+    display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px;
+    margin-bottom: 6px; min-height: 24px;
+  }
+  .panel-head h2 { font-size: 13px; margin: 0; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .chip {
+    font-size: 12px; padding: 1px 8px; border-radius: 10px;
+    border: 1px solid currentColor; background: transparent;
+  }
+  .chip.k-space { color: var(--nbsp); }
+  .chip.k-zero, .chip.k-ctrl { color: var(--zero); }
+
+  /* Editor = plain-text backdrop (line/diff colours) + marker overlay + transparent textarea on top.
+     The backdrop holds exactly one text node per line so it wraps identically to the textarea. */
+  .editor {
+    position: relative;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+  }
+  .editor:focus-within { border-color: var(--muted); }
+  .backdrop, .editor textarea {
+    margin: 0; border: 0;
+    padding: 14px 16px 14px 52px;
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    font-size: 16px; line-height: 1.65; letter-spacing: 0;
+    white-space: pre-wrap; overflow-wrap: break-word; word-break: normal;
+    tab-size: 4;
+  }
+  .backdrop {
+    min-height: 320px;
+    color: transparent;
+    counter-reset: ln;
+  }
+  .overlay { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+  .editor textarea {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    resize: none; overflow: hidden; outline: none;
+    background: transparent; color: var(--text); caret-color: var(--caret);
+  }
+
+  .ln { position: relative; counter-increment: ln; }
+  .ln::before {
+    content: counter(ln);
+    position: absolute; left: -52px; width: 40px; top: 0; bottom: 0;
+    text-align: right; padding-right: 2px;
+    color: var(--muted); font-size: 12px;
+  }
+  .left  .ln.chg::before { box-shadow: inset 3px 0 0 var(--del-tok); }
+  .right .ln.chg::before { box-shadow: inset 3px 0 0 var(--ins-tok); }
+  ::highlight(del) { background-color: var(--del-tok); }
+  ::highlight(ins) { background-color: var(--ins-tok); }
+
+  /* Invisible-character markers (positioned from measured character rects). */
+  .m { position: absolute; }
+  .m.sp { background: radial-gradient(circle, var(--ws) 1.3px, transparent 1.8px) center / 100% 100% no-repeat; }
+  .m.tab { background: linear-gradient(var(--ws), var(--ws)) 2px center / calc(100% - 6px) 1px no-repeat; }
+  .m.tab::after {
+    content: ""; position: absolute; right: 3px; top: 50%; margin-top: -3px;
+    border: 3px solid transparent; border-left: 4px solid var(--ws); border-right: 0;
+  }
+  .m.nl::after {
+    content: "↵"; position: absolute; left: 1px; top: 0;
+    font: 16px/1.65 ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: var(--ws);
+  }
+  .m.nl.d::after { color: var(--text); }
+  .left  .m.nl.d { background: var(--del-tok); }
+  .right .m.nl.d { background: var(--ins-tok); }
+  .hide-ws .m.sp, .hide-ws .m.tab, .hide-ws .m.nl:not(.d) { display: none; }
+  .m.k-space {
+    background: color-mix(in srgb, var(--nbsp) 22%, transparent);
+    box-shadow: inset 0 -2px 0 var(--nbsp);
+  }
+  .m.k-zero, .m.k-ctrl { width: 3px !important; margin-left: -1.5px; background: var(--zero); }
+  /* Deliberately loud label drawn on top of the text at the character's position. */
+  .m b {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    padding: 2px 5px; border-radius: 4px;
+    font: 700 11px/1 system-ui, -apple-system, sans-serif; letter-spacing: .02em; white-space: nowrap;
+    color: #fff; background: var(--zero);
+    box-shadow: 0 0 0 2px var(--panel), 0 1px 4px rgb(0 0 0 / .35);
+  }
+  .m.k-space b { background: var(--nbsp); }
+  .m.flash b { outline: 3px solid var(--text); outline-offset: 2px; }
+
+  .warn { color: var(--zero); font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Text Compare</h1>
+  <span class="stats" id="stats"></span>
+  <span class="warn" id="warn"></span>
+  <span class="spacer"></span>
+  <label><input type="checkbox" id="showWs" checked> Show whitespace</label>
+  <button id="promote" title="Copy the right side into the left, so you can paste the next iteration on the right">← Use after as before</button>
+  <button id="swap">Swap</button>
+  <button id="clear">Clear</button>
+</header>
+<main>
+  <section class="panel left">
+    <div class="panel-head"><h2>Before</h2><div class="chips" id="chipsL"></div></div>
+    <div class="editor">
+      <div class="backdrop" id="bdL"></div>
+      <div class="overlay" id="ovL"></div>
+      <textarea id="taL" spellcheck="false" placeholder="Paste the original text…"></textarea>
+    </div>
+  </section>
+  <section class="panel right">
+    <div class="panel-head"><h2>After</h2><div class="chips" id="chipsR"></div></div>
+    <div class="editor">
+      <div class="backdrop" id="bdR"></div>
+      <div class="overlay" id="ovR"></div>
+      <textarea id="taR" spellcheck="false" placeholder="Paste the revised text…"></textarea>
+    </div>
+  </section>
+</main>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const L = { ta: $('taL'), bd: $('bdL'), ov: $('ovL'), chips: $('chipsL'), hl: 'del' };
+  const R = { ta: $('taR'), bd: $('bdR'), ov: $('ovR'), chips: $('chipsR'), hl: 'ins' };
+  const hasHighlights = typeof CSS !== 'undefined' && CSS.highlights && typeof Highlight !== 'undefined';
+  if (!hasHighlights) $('warn').textContent = 'Word-level highlights need a newer browser';
+
+  // ---------- invisible characters ----------
+  const NAMES = {
+    0x00A0: 'NO-BREAK SPACE', 0x00AD: 'SOFT HYPHEN', 0x034F: 'COMBINING GRAPHEME JOINER',
+    0x061C: 'ARABIC LETTER MARK', 0x115F: 'HANGUL CHOSEONG FILLER', 0x1160: 'HANGUL JUNGSEONG FILLER',
+    0x17B4: 'KHMER VOWEL INHERENT AQ', 0x17B5: 'KHMER VOWEL INHERENT AA', 0x180E: 'MONGOLIAN VOWEL SEPARATOR',
+    0x2000: 'EN QUAD', 0x2001: 'EM QUAD', 0x2002: 'EN SPACE', 0x2003: 'EM SPACE',
+    0x2004: 'THREE-PER-EM SPACE', 0x2005: 'FOUR-PER-EM SPACE', 0x2006: 'SIX-PER-EM SPACE',
+    0x2007: 'FIGURE SPACE', 0x2008: 'PUNCTUATION SPACE', 0x2009: 'THIN SPACE', 0x200A: 'HAIR SPACE',
+    0x200B: 'ZERO WIDTH SPACE', 0x200C: 'ZERO WIDTH NON-JOINER', 0x200D: 'ZERO WIDTH JOINER',
+    0x200E: 'LEFT-TO-RIGHT MARK', 0x200F: 'RIGHT-TO-LEFT MARK',
+    0x2028: 'LINE SEPARATOR', 0x2029: 'PARAGRAPH SEPARATOR',
+    0x202A: 'LEFT-TO-RIGHT EMBEDDING', 0x202B: 'RIGHT-TO-LEFT EMBEDDING', 0x202C: 'POP DIRECTIONAL FORMATTING',
+    0x202D: 'LEFT-TO-RIGHT OVERRIDE', 0x202E: 'RIGHT-TO-LEFT OVERRIDE', 0x202F: 'NARROW NO-BREAK SPACE',
+    0x205F: 'MEDIUM MATHEMATICAL SPACE', 0x2060: 'WORD JOINER', 0x2061: 'FUNCTION APPLICATION',
+    0x2062: 'INVISIBLE TIMES', 0x2063: 'INVISIBLE SEPARATOR', 0x2064: 'INVISIBLE PLUS',
+    0x2066: 'LEFT-TO-RIGHT ISOLATE', 0x2067: 'RIGHT-TO-LEFT ISOLATE', 0x2068: 'FIRST STRONG ISOLATE',
+    0x2069: 'POP DIRECTIONAL ISOLATE', 0x3000: 'IDEOGRAPHIC SPACE', 0x3164: 'HANGUL FILLER',
+    0xFEFF: 'ZERO WIDTH NO-BREAK SPACE (BOM)', 0xFFA0: 'HALFWIDTH HANGUL FILLER',
+    0xFFF9: 'INTERLINEAR ANNOTATION ANCHOR', 0xFFFA: 'INTERLINEAR ANNOTATION SEPARATOR',
+    0xFFFB: 'INTERLINEAR ANNOTATION TERMINATOR',
+  };
+  const WIDE_SPACES = new Set([0x00A0, 0x1160, 0x115F, 0x202F, 0x205F, 0x3000, 0x3164, 0xFFA0,
+    0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200A]);
+
+  // Returns {kind, name} for a character that should be flagged, or null.
+  function classify(cp) {
+    if (cp === 0x0A || cp === 0x09 || cp === 0x20) return null;
+    if (cp < 0x20 || (cp >= 0x7F && cp <= 0x9F)) return { kind: 'ctrl', name: 'CONTROL CHARACTER' };
+    if (WIDE_SPACES.has(cp)) return { kind: 'space', name: NAMES[cp] };
+    if (NAMES[cp]) return { kind: 'zero', name: NAMES[cp] };
+    if (cp >= 0x206A && cp <= 0x206F) return { kind: 'zero', name: 'DEPRECATED FORMAT CHARACTER' };
+    if (cp >= 0xFE00 && cp <= 0xFE0F) return { kind: 'zero', name: 'VARIATION SELECTOR' };
+    if (cp >= 0xE0000 && cp <= 0xE007F) return { kind: 'zero', name: 'TAG CHARACTER' };
+    return null;
+  }
+  const hex = cp => 'U+' + cp.toString(16).toUpperCase().padStart(4, '0');
+  const SHORT = {
+    0x00A0: 'NBSP', 0x00AD: 'SHY', 0x034F: 'CGJ', 0x061C: 'ALM', 0x180E: 'MVS',
+    0x2002: 'ENSP', 0x2003: 'EMSP', 0x2007: 'FIGSP', 0x2008: 'PUNCSP', 0x2009: 'THINSP', 0x200A: 'HAIRSP',
+    0x200B: 'ZWSP', 0x200C: 'ZWNJ', 0x200D: 'ZWJ', 0x200E: 'LRM', 0x200F: 'RLM',
+    0x2028: 'LSEP', 0x2029: 'PSEP', 0x202A: 'LRE', 0x202B: 'RLE', 0x202C: 'PDF', 0x202D: 'LRO',
+    0x202E: 'RLO', 0x202F: 'NNBSP', 0x205F: 'MMSP', 0x2060: 'WJ', 0x2066: 'LRI', 0x2067: 'RLI',
+    0x2068: 'FSI', 0x2069: 'PDI', 0x3000: 'IDSP', 0xFEFF: 'BOM',
+  };
+  const label = cp => SHORT[cp] ||
+    (cp >= 0xFE00 && cp <= 0xFE0F ? 'VS' + (cp - 0xFDFF) : cp >= 0xE0000 && cp <= 0xE007F ? 'TAG' : hex(cp));
+
+  // ---------- diff ----------
+  // Word-level diff of the whole text (no line anchoring, so split/moved paragraphs still
+  // match). Linear-space Myers via middle-snake bisection, as in diff-match-patch.
+  function diffTokens(a, b, delA, insB) {
+    const deadline = performance.now() + 500;
+    const all = (a0, a1, b0, b1) => { delA.fill(1, a0, a1); insB.fill(1, b0, b1); };
+    const rec = (a0, a1, b0, b1) => {
+      while (a0 < a1 && b0 < b1 && a[a0] === b[b0]) { a0++; b0++; }
+      while (a0 < a1 && b0 < b1 && a[a1 - 1] === b[b1 - 1]) { a1--; b1--; }
+      if (a0 === a1 || b0 === b1) return all(a0, a1, b0, b1);
+      const N = a1 - a0, M = b1 - b0;
+      const s = performance.now() < deadline ? bisect(a, b, a0, a1, b0, b1) : null;
+      if (!s || (s[0] === 0 && s[1] === 0) || (s[0] === N && s[1] === M)) return all(a0, a1, b0, b1);
+      rec(a0, a0 + s[0], b0, b0 + s[1]);
+      rec(a0 + s[0], a1, b0 + s[1], b1);
+    };
+    rec(0, a.length, 0, b.length);
+  }
+
+  // Finds a point (x, y) on an optimal edit path through a[a0..a1) x b[b0..b1).
+  function bisect(a, b, a0, a1, b0, b1) {
+    const N = a1 - a0, M = b1 - b0;
+    const maxD = Math.ceil((N + M) / 2), off = maxD, len = 2 * maxD;
+    const v1 = new Int32Array(len + 2).fill(-1), v2 = new Int32Array(len + 2).fill(-1);
+    v1[off + 1] = 0; v2[off + 1] = 0;
+    const delta = N - M, front = (delta & 1) !== 0;
+    let k1s = 0, k1e = 0, k2s = 0, k2e = 0;
+    for (let d = 0; d < maxD; d++) {
+      for (let k1 = -d + k1s; k1 <= d - k1e; k1 += 2) {
+        const ko = off + k1;
+        let x1 = (k1 === -d || (k1 !== d && v1[ko - 1] < v1[ko + 1])) ? v1[ko + 1] : v1[ko - 1] + 1;
+        let y1 = x1 - k1;
+        while (x1 < N && y1 < M && a[a0 + x1] === b[b0 + y1]) { x1++; y1++; }
+        v1[ko] = x1;
+        if (x1 > N) k1e += 2;
+        else if (y1 > M) k1s += 2;
+        else if (front) {
+          const k2o = off + delta - k1;
+          if (k2o >= 0 && k2o < len && v2[k2o] !== -1 && x1 >= N - v2[k2o]) return [x1, y1];
+        }
+      }
+      for (let k2 = -d + k2s; k2 <= d - k2e; k2 += 2) {
+        const ko = off + k2;
+        let x2 = (k2 === -d || (k2 !== d && v2[ko - 1] < v2[ko + 1])) ? v2[ko + 1] : v2[ko - 1] + 1;
+        let y2 = x2 - k2;
+        while (x2 < N && y2 < M && a[a1 - 1 - x2] === b[b1 - 1 - y2]) { x2++; y2++; }
+        v2[ko] = x2;
+        if (x2 > N) k2e += 2;
+        else if (y2 > M) k2s += 2;
+        else if (!front) {
+          const k1o = off + delta - k2;
+          if (k1o >= 0 && k1o < len && v1[k1o] !== -1) {
+            const x1 = v1[k1o], y1 = off + x1 - k1o;
+            if (x1 >= N - x2) return [x1, y1];
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  // Semantic cleanup (as in diff-match-patch): an unchanged stretch no longer than the
+  // changes on both sides of it (a lone "the", a space) is shown as part of one changed
+  // phrase, instead of the change being scattered as confetti around common words.
+  // Unchanged line breaks are never absorbed, so changes stay within their paragraphs.
+  function absorbSmallEqualities(ops, tA, tB) {
+    const segs = [];
+    ops.forEach(([t, i], n) => {
+      const eq = t === '=';
+      let s = segs[segs.length - 1];
+      if (!s || s.eq !== eq) segs.push(s = { eq, s: n, e: n, a: 0, b: 0, nl: false });
+      s.e = n + 1;
+      if (t === '+') s.b += tB[i].t.length; else s.a += tA[i].t.length;
+      if (eq && tA[i].t === '\n') s.nl = true;
+    });
+    for (let changed = true; changed;) {
+      changed = false;
+      for (let k = 1; k < segs.length - 1; k++) {
+        const p = segs[k - 1], q = segs[k], n = segs[k + 1];
+        if (!q.eq || q.nl || q.a > Math.max(p.a, p.b) || q.a > Math.max(n.a, n.b)) continue;
+        for (let i = q.s; i < q.e; i++) ops[i] = ['~', ops[i][1], ops[i][2]];
+        segs.splice(k - 1, 3, { eq: false, s: p.s, e: n.e, a: p.a + q.a + n.a, b: p.b + q.a + n.b });
+        changed = true;
+        break;
+      }
+    }
+  }
+
+  const TOKEN_RE = /[\p{L}\p{N}\p{M}_]+|\s|./gsu;
+  const tokenize = s => [...s.matchAll(TOKEN_RE)].map(m => ({ t: m[0], o: m.index }));
+  const isWs = t => /^\s+$/u.test(t);
+
+  function lineInfo(text, mark) {
+    const lines = text.split('\n'), starts = [], lineFlag = new Uint8Array(lines.length);
+    let o = 0;
+    lines.forEach((l, i) => {
+      starts.push(o);
+      for (let c = o; c <= o + l.length; c++) if (mark[c]) { lineFlag[i] = 1; break; }
+      o += l.length + 1;
+    });
+    return { lines, starts, mark, lineFlag };
+  }
+
+  // Produces per-character change marks (incl. newline positions) and per-line flags.
+  function computeDiff(textA, textB) {
+    const tA = tokenize(textA), tB = tokenize(textB);
+    const ids = new Map();
+    const id = t => { let v = ids.get(t.t); if (v === undefined) ids.set(t.t, v = ids.size); return v; };
+    const a = Int32Array.from(tA, id), b = Int32Array.from(tB, id);
+    const delA = new Uint8Array(a.length), insB = new Uint8Array(b.length);
+    diffTokens(a, b, delA, insB);
+
+    const ops = [];
+    for (let i = 0, j = 0; i < a.length || j < b.length;) {
+      if (i < a.length && delA[i]) ops.push(['-', i++]);
+      else if (j < b.length && insB[j]) ops.push(['+', j++]);
+      else ops.push(['=', i++, j++]);
+    }
+    absorbSmallEqualities(ops, tA, tB);
+
+    const markA = new Uint8Array(textA.length + 1), markB = new Uint8Array(textB.length + 1);
+    let wordsDel = 0, wordsIns = 0;
+    for (const [t, i, j] of ops) {
+      if (t === '-' || t === '~') {
+        const k = tA[i]; markA.fill(1, k.o, k.o + k.t.length);
+        if (t === '-' && !isWs(k.t)) wordsDel++;
+      }
+      if (t === '+' || t === '~') {
+        const k = tB[t === '+' ? i : j]; markB.fill(1, k.o, k.o + k.t.length);
+        if (t === '+' && !isWs(k.t)) wordsIns++;
+      }
+    }
+    return { A: lineInfo(textA, markA), B: lineInfo(textB, markB), wordsDel, wordsIns };
+  }
+
+  // ---------- rendering ----------
+  const esc = s => s.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+
+  // Backdrop: one <div> per line containing a single text node (no inline elements,
+  // which would change wrapping). Diff colouring uses CSS highlights over Ranges.
+  function renderBackdrop(P, side) {
+    const { lines, lineFlag } = side;
+    let html = '';
+    for (let i = 0; i < lines.length; i++)
+      html += `<div class="ln${lineFlag[i] ? ' chg' : ''}">${lines[i] ? esc(lines[i]) : '<br>'}</div>`;
+    P.bd.innerHTML = html;
+    P.side = side;
+  }
+
+  function applyHighlights(P) {
+    if (!hasHighlights) return;
+    const { lines, starts, mark } = P.side;
+    const divs = P.bd.children, ranges = [];
+    for (let li = 0; li < lines.length; li++) {
+      const node = divs[li].firstChild, len = lines[li].length, base = starts[li];
+      if (!len) continue;
+      let s = -1;
+      for (let i = 0; i <= len; i++) {
+        const on = i < len && mark[base + i] === 1;
+        if (on && s < 0) s = i;
+        if (!on && s >= 0) {
+          const r = new Range(); r.setStart(node, s); r.setEnd(node, i); ranges.push(r); s = -1;
+        }
+      }
+    }
+    CSS.highlights.set(P.hl, new Highlight(...ranges));
+  }
+
+  // Overlay: markers for spaces, tabs, newlines and unusual invisible characters, placed
+  // at the measured position of each character in the backdrop.
+  function renderOverlay(P) {
+    const { lines, starts, mark } = P.side;
+    const divs = P.bd.children;
+    const origin = P.ov.getBoundingClientRect();
+    const range = document.createRange();
+    const found = new Map();
+    let html = '';
+    const box = (r, cls, extra = '', inner = '') => {
+      html += `<i class="m ${cls}"${extra} style="left:${r.left - origin.left}px;top:${r.top - origin.top}px;` +
+              `width:${r.width}px;height:${r.height}px">${inner}</i>`;
+    };
+    for (let li = 0; li < lines.length; li++) {
+      const line = lines[li], div = divs[li], node = div.firstChild, base = starts[li];
+      let i = 0;
+      for (const ch of line) {
+        const cp = ch.codePointAt(0);
+        const c = ch === ' ' ? 'sp' : ch === '\t' ? 'tab' : classify(cp);
+        if (c) {
+          range.setStart(node, i); range.setEnd(node, i + ch.length);
+          const r = range.getClientRects()[0] || range.getBoundingClientRect();
+          if (typeof c === 'string') box(r, c);
+          else {
+            box(r, 'k-' + c.kind, ` data-off="${base + i}"`, `<b>${label(cp)}</b>`);
+            if (!found.has(cp)) found.set(cp, { ...c, offs: [] });
+            found.get(cp).offs.push(base + i);
+          }
+        }
+        i += ch.length;
+      }
+      if (li < lines.length - 1) {
+        let x, top, h;
+        if (line.length) {
+          range.setStart(node, line.length - 1); range.setEnd(node, line.length);
+          const rs = range.getClientRects(), r = rs[rs.length - 1];
+          x = r.right; top = r.top; h = r.height;
+        } else {
+          const r = div.getBoundingClientRect(), cs = getComputedStyle(div);
+          x = r.left; top = r.top; h = parseFloat(cs.lineHeight);
+        }
+        const d = mark[base + line.length] === 1 ? ' d' : '';
+        box({ left: x, top, width: 9, height: h }, 'nl' + d);
+      }
+    }
+    P.ov.innerHTML = html;
+    renderChips(P, found);
+  }
+
+  function renderChips(P, found) {
+    P.chips.innerHTML = '';
+    for (const [cp, info] of [...found].sort((x, y) => x[0] - y[0])) {
+      const b = document.createElement('button');
+      b.className = `chip k-${info.kind}`;
+      b.textContent = `${hex(cp)} ${info.name} ×${info.offs.length}`;
+      b.title = 'Click to jump to the next occurrence';
+      let n = 0;
+      b.onclick = () => {
+        const off = info.offs[n++ % info.offs.length];
+        P.ta.focus({ preventScroll: true });
+        P.ta.setSelectionRange(off, off + String.fromCodePoint(cp).length);
+        const m = P.ov.querySelector(`[data-off="${off}"]`);
+        if (m) {
+          m.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          m.classList.add('flash');
+          setTimeout(() => m.classList.remove('flash'), 1200);
+        }
+      };
+      P.chips.appendChild(b);
+    }
+  }
+
+  function update() {
+    const r = computeDiff(L.ta.value, R.ta.value);
+    renderBackdrop(L, r.A);
+    renderBackdrop(R, r.B);
+    applyHighlights(L);
+    applyHighlights(R);
+    // Marker positions are relative to each overlay, so chip rows changing height above is fine.
+    renderOverlay(L);
+    renderOverlay(R);
+    const same = L.ta.value === R.ta.value;
+    $('stats').innerHTML = same ? (L.ta.value ? 'Identical' : '')
+      : (r.wordsDel || r.wordsIns)
+        ? `<span class="del">−${r.wordsDel}</span> / <span class="ins">+${r.wordsIns}</span> words`
+        : 'Whitespace changes only';
+    store.set('text-compare.before', L.ta.value);
+    store.set('text-compare.after', R.ta.value);
+  }
+
+  // ---------- persistence & controls ----------
+  const store = {
+    get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+  };
+
+  let pending = false;
+  const schedule = () => {
+    if (pending) return;
+    pending = true;
+    requestAnimationFrame(() => { pending = false; update(); });
+  };
+  L.ta.addEventListener('input', schedule);
+  R.ta.addEventListener('input', schedule);
+
+  // Re-measure markers when the width changes (wrapping changes).
+  let lastW = 0;
+  new ResizeObserver(() => {
+    const w = L.bd.clientWidth + R.bd.clientWidth;
+    if (w !== lastW) { lastW = w; if (L.side) { renderOverlay(L); renderOverlay(R); } }
+  }).observe(document.querySelector('main'));
+
+  const showWs = $('showWs');
+  const applyWs = () => document.body.classList.toggle('hide-ws', !showWs.checked);
+  showWs.addEventListener('change', () => { applyWs(); store.set('text-compare.ws', showWs.checked ? '1' : '0'); });
+
+  $('swap').onclick = () => { [L.ta.value, R.ta.value] = [R.ta.value, L.ta.value]; update(); };
+  $('promote').onclick = () => { L.ta.value = R.ta.value; update(); R.ta.focus(); R.ta.select(); };
+  $('clear').onclick = () => {
+    if ((L.ta.value || R.ta.value) && !confirm('Clear both sides?')) return;
+    L.ta.value = R.ta.value = ''; update();
+  };
+
+  L.ta.value = store.get('text-compare.before') || '';
+  R.ta.value = store.get('text-compare.after') || '';
+  showWs.checked = store.get('text-compare.ws') !== '0';
+  applyWs();
+  update();
+})();
+</script>
+</body>
+</html>
