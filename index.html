@@ -76,6 +76,7 @@
     margin-bottom: 6px; min-height: 24px;
   }
   .panel-head h2 { font-size: 13px; margin: 0; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+  .wc { font-size: 12px; color: var(--muted); }
   .chips { display: flex; flex-wrap: wrap; gap: 4px; }
   .chip {
     font-size: 12px; padding: 1px 8px; border-radius: 10px;
@@ -173,7 +174,7 @@
 </header>
 <main>
   <section class="panel left">
-    <div class="panel-head"><h2>Before</h2><div class="chips" id="chipsL"></div></div>
+    <div class="panel-head"><h2>Before</h2><span class="wc" id="wcL"></span><div class="chips" id="chipsL"></div></div>
     <div class="editor">
       <div class="backdrop" id="bdL"></div>
       <div class="overlay" id="ovL"></div>
@@ -181,7 +182,7 @@
     </div>
   </section>
   <section class="panel right">
-    <div class="panel-head"><h2>After</h2><div class="chips" id="chipsR"></div></div>
+    <div class="panel-head"><h2>After</h2><span class="wc" id="wcR"></span><div class="chips" id="chipsR"></div></div>
     <div class="editor">
       <div class="backdrop" id="bdR"></div>
       <div class="overlay" id="ovR"></div>
@@ -192,8 +193,8 @@
 <script>
 (() => {
   const $ = id => document.getElementById(id);
-  const L = { ta: $('taL'), bd: $('bdL'), ov: $('ovL'), chips: $('chipsL'), hl: 'del' };
-  const R = { ta: $('taR'), bd: $('bdR'), ov: $('ovR'), chips: $('chipsR'), hl: 'ins' };
+  const L = { ta: $('taL'), bd: $('bdL'), ov: $('ovL'), chips: $('chipsL'), wc: $('wcL'), hl: 'del' };
+  const R = { ta: $('taR'), bd: $('bdR'), ov: $('ovR'), chips: $('chipsR'), wc: $('wcR'), hl: 'ins' };
   const hasHighlights = typeof CSS !== 'undefined' && CSS.highlights && typeof Highlight !== 'undefined';
   if (!hasHighlights) $('warn').textContent = 'Word-level highlights need a newer browser';
 
@@ -484,6 +485,11 @@
     }
   }
 
+  function renderWordCount(P) {
+    const n = (P.ta.value.match(/\S+/g) || []).length;
+    P.wc.textContent = `${n} word${n === 1 ? '' : 's'}`;
+  }
+
   function update() {
     const r = computeDiff(L.ta.value, R.ta.value);
     renderBackdrop(L, r.A);
@@ -493,6 +499,8 @@
     // Marker positions are relative to each overlay, so chip rows changing height above is fine.
     renderOverlay(L);
     renderOverlay(R);
+    renderWordCount(L);
+    renderWordCount(R);
     const same = L.ta.value === R.ta.value;
     $('stats').innerHTML = same ? (L.ta.value ? 'Identical' : '')
       : (r.wordsDel || r.wordsIns)
